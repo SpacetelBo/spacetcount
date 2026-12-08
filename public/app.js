@@ -12,8 +12,22 @@ const get=async key=>(await api("get",{key})).data,put=(key,data)=>api("put",{ke
 window.onunhandledrejection=e=>say(e.reason?.message||"Something went wrong.");
 function logout(){sessionStorage.clear();me=null;login()}
 function login(){
-  app.innerHTML=`<section id="login"><h1>SPACECOUNT</h1><form><input id="n" placeholder="Username" required><input id="c" type="password" placeholder="Password or access code" required><button>Sign in</button></form></section>`;
-  $("form").onsubmit=async e=>{e.preventDefault();me=await api("login",{name:$("#n").value.trim(),code:$("#c").value});sessionStorage.me=JSON.stringify(me);start()};
+  app.innerHTML=`<section id="login"><h1>SPACECOUNT</h1><form><input id="n" placeholder="Admin email or username" required><input id="c" type="password" placeholder="Password or access code" required><button>Sign in</button></form><p class="row" style="justify-content:center"><a href="#" id="su">Create admin account</a> · <a href="#" id="fp">Forgot password</a></p></section>`;
+  $("form").onsubmit=async e=>{e.preventDefault();enter(await api("login",{name:$("#n").value.trim(),code:$("#c").value}))};
+  $("#su").onclick=e=>{e.preventDefault();codeScreen("signup")};
+  $("#fp").onclick=e=>{e.preventDefault();codeScreen("reset")};
+}
+const enter=session=>{me=session;sessionStorage.me=JSON.stringify(me);start()};
+function codeScreen(mode){
+  const su=mode==="signup";
+  app.innerHTML=`<section id="login"><h1>SPACECOUNT</h1><h3 style="text-align:center">${su?"Create admin account":"Reset admin password"}</h3>
+<form id="f1">${su?'<input id="an" placeholder="Your name" required>':""}<input id="ae" type="email" placeholder="Email" required><input id="ap" type="password" minlength="8" placeholder="${su?"Choose a password":"New password"} (min 8 characters)" required><button>Send code to back office</button></form>
+<form id="f2" hidden><p>A 6-digit code was emailed to the back office. Ask them for the code and enter it here. It expires in 15 minutes.</p><input id="ac" inputmode="numeric" maxlength="6" placeholder="6-digit code" required><button>Verify and sign in</button></form>
+<p style="text-align:center"><a href="#" id="bk">Back to sign in</a></p></section>`;
+  $("#bk").onclick=e=>{e.preventDefault();login()};
+  $("#f1").onsubmit=async e=>{e.preventDefault();const b=e.submitter||e.target.querySelector("button");b.disabled=true;
+    try{await api("codeRequest",{mode,name:su?$("#an").value.trim():undefined,email:$("#ae").value.trim(),password:$("#ap").value});$("#f1").hidden=true;$("#f2").hidden=false;$("#ac").focus()}finally{b.disabled=false}};
+  $("#f2").onsubmit=async e=>{e.preventDefault();enter(await api("codeVerify",{email:$("#ae").value.trim(),code:$("#ac").value.trim()}))};
 }
 async function start(){
   meta=await get("meta")||{years:[2024,2025,2026],files:{}};
@@ -110,8 +124,9 @@ function aged(){
   };
 }
 async function users(){
-  const l=(await api("users")).data;let edit={};
-  $("main").innerHTML=`<section><h3 id="h">Add user</h3><div class="row"><input id="un" placeholder="Name"><input id="uc" placeholder="Access code"><input id="up" type="file" accept="image/*"><button id="us">Save user</button></div></section><section><table>${l.map((u,i)=>`<tr><td>${u.photo?`<img class="av" src="${esc(u.photo)}">`:""}</td><td>${esc(u.name)}</td><td><button data-e="${i}">Edit</button> <button class="stop" data-x="${i}">Delete</button></td></tr>`).join("")}</table></section>`;
+  const l=(await api("users")).data,al=(await api("admins")).data;let edit={};
+  $("main").innerHTML=`<section><h3 id="h">Add user</h3><div class="row"><input id="un" placeholder="Name"><input id="uc" placeholder="Access code"><input id="up" type="file" accept="image/*"><button id="us">Save user</button></div></section><section><table>${l.map((u,i)=>`<tr><td>${u.photo?`<img class="av" src="${esc(u.photo)}">`:""}</td><td>${esc(u.name)}</td><td><button data-e="${i}">Edit</button> <button class="stop" data-x="${i}">Delete</button></td></tr>`).join("")}</table></section><section><h3>Admin accounts</h3><table>${al.map(a=>`<tr><td>${esc(a.name)}</td><td>${esc(a.email)}</td><td>${a.id===me.id?"(you)":`<button class="stop" data-ax="${esc(a.id)}">Remove</button>`}</td></tr>`).join("")||"<tr><td>No admin accounts yet. Only the built-in Admin login exists.</td></tr>"}</table><p class="muted">New admins use “Create admin account” on the sign-in page. The 6-digit code goes to the back office, who approve by sharing it.</p></section>`;
+  $$("[data-ax]").forEach(b=>b.onclick=async()=>{if(confirm("Remove this admin account?")){await api("delAdmin",{id:b.dataset.ax});users()}});
   $$("[data-e]").forEach(b=>b.onclick=()=>{edit=l[b.dataset.e];$("#h").textContent="Edit "+edit.name+" (blank code keeps the old one)";$("#un").value=edit.name});
   $$("[data-x]").forEach(b=>b.onclick=async()=>{if(confirm("Delete user?")){await api("delUser",{user:l[b.dataset.x]});users()}});
   $("#us").onclick=async()=>{
@@ -129,21 +144,23 @@ function audit(){
   };
   $("#go").onclick=()=>count($("#s").value);
 }
-function count(store){
-  const key=`draft-${me.name}-${store}`;let list=JSON.parse(localStorage.getItem(key)||"[]");
+function count(store,o={}){
+  const key=`draft-${me.name}-${store}`,rev=o.rev||1,miss=o.missing||[];
+  let list=o.list?[...o.list]:JSON.parse(localStorage.getItem(key)||"[]");
   $("#s").disabled=$("#go").disabled=true;
-  $("#work").innerHTML=`<div class="two"><section><p>Scan or type an IMEI or ICCID, then press Enter. You can also paste a list.</p><textarea id="in" rows="3" style="width:100%"></textarea><div class="row"><button id="add">Add</button><button class="q" id="cancel">Change location</button></div></section><section><b id="n"></b><div id="l" style="max-height:50vh;overflow:auto"></div></section></div><button class="go" id="sub">Submit count</button>`;
-  const draw=()=>{localStorage.setItem(key,JSON.stringify(list));$("#n").textContent=`${list.length} scanned`;$("#l").innerHTML=list.map((v,i)=>`<div class="row">${i+1}. <span class="id">${v}</span><button class="q" data-r="${i}" aria-label="Remove">✕</button></div>`).reverse().join("")};
+  $("#work").innerHTML=`${rev>1?`<section style="border-color:var(--warn)"><b>Recount #${rev}</b>: your ${list.length} earlier scans are loaded. Scan the missing items and press Submit count again.<div id="miss"></div></section>`:""}<div class="two"><section><p>Scan or type an IMEI or ICCID, then press Enter. You can also paste a list.</p><textarea id="in" rows="3" style="width:100%"></textarea><div class="row"><button id="add">Add</button><button class="q" id="cancel">Change location</button></div></section><section><b id="n"></b><div id="l" style="max-height:50vh;overflow:auto"></div></section></div><button class="go" id="sub">Submit count</button>`;
+  const draw=()=>{localStorage.setItem(key,JSON.stringify(list));$("#n").textContent=`${list.length} scanned`;$("#l").innerHTML=list.map((v,i)=>`<div class="row">${i+1}. <span class="id">${v}</span><button class="q" data-r="${i}" aria-label="Remove">✕</button></div>`).reverse().join("");
+    if(rev>1){const left=miss.filter(m=>!m.ids.some(i=>list.includes(i)));$("#miss").innerHTML=`<p><b>Still to find: ${left.length}</b></p>`+left.map(m=>`<div class="row"><span class="id">${esc(m.ids.join(" / "))}</span> ${esc(m.product)}</div>`).join("")}};
   const add=()=>{const bad=[],dup=[];for(const t of $("#in").value.split(/[\n,;\t]+/)){const v=t.replace(/\s/g,"").replace(/F$/i,"");if(!v)continue;if(!/^\d{14,22}$/.test(v))bad.push(v);else if(list.includes(v))dup.push(v);else list.push(v)}$("#in").value="";if(bad.length||dup.length)say((bad.length?"Not a valid IMEI or ICCID: "+bad.join(", ")+". ":"")+(dup.length?"Already scanned: "+dup.join(", "):""));draw();$("#in").focus()};
   $("#in").onkeydown=e=>{if(e.key==="Enter"||e.key==="Tab"){e.preventDefault();add()}};
   $("#in").onpaste=()=>setTimeout(add);
   $("#add").onclick=add;
   $("#l").onclick=e=>{const i=e.target.dataset.r;if(i!=null){list.splice(i,1);draw()}};
   $("#cancel").onclick=audit;
-  $("#sub").onclick=async e=>{add();if(!list.length||!confirm(`Submit ${list.length} scans?`))return;e.target.disabled=true;try{await reconcile(store,list);localStorage.removeItem(key)}finally{e.target.disabled=false}};
+  $("#sub").onclick=async e=>{add();if(!list.length||!confirm(`Submit ${rev>1?"recount #"+rev+" with ":""}${list.length} scans?`))return;e.target.disabled=true;try{await reconcile(store,list,rev);localStorage.removeItem(key)}finally{e.target.disabled=false}};
   draw();$("#in").focus();
 }
-async function reconcile(store,list){
+async function reconcile(store,list,rev=1){
   say("Comparing and tracing…",1);
   meta=await get("meta");
   const f0=meta.files["aged/"+store];if(!f0)throw Error("The inventory file was removed. Ask the admin.");
@@ -164,19 +181,40 @@ async function reconcile(store,list){
     }
     if(!r.notes.length)r.notes=["No history in uploaded reports"];
   }
-  const data={store,name:label(store),at:new Date().toLocaleString(),scanned:list.length,rows};
-  await api("audit",{data});say("Count submitted.");
-  results({...data,by:me.name});
+  const data={store,name:label(store),at:new Date().toLocaleString(),ts:Date.now(),scanned:list.length,rev,scans:list,rows};
+  const {key}=await api("audit",{data}),d={...data,by:me.name,key};
+  say("Count submitted. Emailing the results to the back office…",1);
+  let mail="sent";
+  try{await sendMail(d);say("Count submitted and emailed to the back office.")}
+  catch(e){mail="failed";say("Count saved, but the email was not sent: "+e.message,1)}
+  results(d,mail);
 }
-function results(d){
-  const col={Missing:"--no",Overage:"--warn",Matched:"--ok"},order=Object.keys(col);
-  const rows=[...d.rows].sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status));
-  $("main").innerHTML=`<section><h3>${esc(d.name)}</h3><p>${esc(d.at)}, counted by ${esc(d.by)}, ${d.scanned} scans</p><div class="row">${order.map(s=>`<b style="color:var(${col[s]})">${s}: ${rows.filter(r=>r.status===s).length}</b>`).join("")}<button id="x">Download Excel</button></div></section><section><table><tr><th>Result</th><th>IMEI / ICCID</th><th>Product</th><th>Findings</th></tr>${rows.map(r=>`<tr><td style="color:var(${col[r.status]})">${esc(r.status)}</td><td class="id">${esc(r.ids.join(" / "))}</td><td>${esc(r.product)}</td><td>${r.notes.map(esc).join("<br>")}</td></tr>`).join("")}</table></section>`;
-  $("#x").onclick=()=>{const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows.map(r=>({Store:d.name,Result:r.status,"ID 1":r.ids[0],"ID 2":r.ids[1]||"","ID 3":r.ids[2]||"",Product:r.product,Findings:r.notes.join(" | ")}))),"Audit");XLSX.writeFile(wb,`SPACECOUNT_${d.store}.xlsx`)};
+const toB64=buf=>new Promise(res=>{const r=new FileReader();r.onload=()=>res(r.result.split(",")[1]);r.readAsDataURL(new Blob([buf]))});
+const sendMail=async d=>api("email",{key:d.key,name:reportName(d),file:await toB64(await buildWorkbook(d))});
+const saveFile=(buf,name)=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([buf],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+function recount(d,missing){
+  audit();$("#s").value=d.store;
+  $("#s").onchange().then(()=>count(d.store,{list:d.scans,rev:(d.rev||1)+1,missing}));
+}
+function results(d,mail){
+  d.ts??=+String(d.key||"").slice(6).split("-")[0]||Date.now();
+  const col={Missing:"--no",Overage:"--warn",Matched:"--ok"},admin=me.role==="admin",rows=reportRows(d),n=counts(rows);
+  const ids=r=>r.ids.map(i=>`<div><small>${IDKIND(i)==="imei"?"IMEI":"ICCID"}</small>${esc(i)}</div>`).join("");
+  const manual=(r,i)=>r.status==="Matched"?`<td colspan="4" class="muted">–</td>`:`<td><select data-i="${i}" data-f="act">${["","Active","Not Active"].map(o=>`<option${(r.act||"")===o?" selected":""}>${o}</option>`).join("")}</select></td><td><input type="date" data-i="${i}" data-f="adate" value="${esc(r.adate)}"></td><td><input data-i="${i}" data-f="rcpt" value="${esc(r.rcpt)}" placeholder="Receipt ID"></td><td><input data-i="${i}" data-f="ctn" value="${esc(r.ctn)}" placeholder="CTN no."></td>`;
+  $("main").innerHTML=`<section><h3>${esc(d.name)}</h3><p>${esc(d.at)}, counted by ${esc(d.by)}, ${d.scanned} scans${(d.rev||1)>1?` (Recount #${d.rev})`:""}</p><div class="row">${ORDER.map(s=>`<b style="color:var(${col[s]})">${s}: ${n[s]}</b>`).join("")}<button id="x">Download Excel</button><button class="q" id="mail">Email to back office</button>${admin?`<button id="save">Save updates</button>`:""}${d.scans?`<button class="go" id="again">Scan again / add missing items</button>`:""}</div><p id="ms" class="muted">${mail==="sent"?"✔ Results emailed to the back office.":mail==="failed"?"⚠ The email was not sent. Press “Email to back office” to try again.":""}</p></section><section><table><tr><th>Result</th><th>IMEI / ICCID</th><th>Product Name</th><th>Findings (Order / Zoho Transfer History)</th>${admin?`<th class="mh">Activation Status</th><th class="mh">Active Date</th><th class="mh">Receipt ID</th><th class="mh">CTN Number</th>`:""}</tr><tbody id="tb">${rows.map((r,i)=>`<tr><td style="color:var(${col[r.status]})"><b>${esc(r.status)}</b></td><td class="id">${ids(r)}</td><td>${esc(r.product||(r.status==="Overage"?NOT_IN_INV:""))}</td><td>${r.notes.map(esc).join("<br>")}</td>${admin?manual(r,i):""}</tr>`).join("")}</tbody></table></section>`;
+  $("#x").onclick=async()=>{say("Building Excel…",1);saveFile(await buildWorkbook(d),reportName(d));say("Excel downloaded.")};
+  $("#mail").onclick=async e=>{e.target.disabled=true;say("Sending email…",1);try{await sendMail(d);say("Email sent to the back office.");$("#ms").textContent="✔ Results emailed to the back office."}catch(err){say("Email failed: "+err.message,1)}finally{e.target.disabled=false}};
+  if(d.scans)$("#again").onclick=()=>recount(d,rows.filter(r=>r.status==="Missing"));
+  if(admin){
+    let t;const saveNow=async()=>{clearTimeout(t);const {key,...rec}=d;if(!key)return say("Cannot save: this count has no record key.");try{await put(key,rec);say("Updates saved.")}catch{}};
+    const persist=()=>{clearTimeout(t);say("Saving…",1);t=setTimeout(saveNow,600)};
+    $("#save").onclick=saveNow;
+    $("#tb").addEventListener("input",e=>{const f=e.target.dataset.f;if(!f)return;rows[e.target.dataset.i][f]=e.target.value;persist()});
+  }
 }
 async function history_(){
   const keys=(await api("list",{key:"audit/"})).data.sort().reverse();
   $("main").innerHTML=`<section><h3>Submitted counts</h3>${keys.map(k=>{const [t,s]=k.slice(6).split("-");return `<div class="row"><button data-k="${esc(k)}">Open</button>${esc(label(s))}, ${new Date(+t).toLocaleString()}</div>`}).join("")||"No counts submitted yet."}</section>`;
-  $$("[data-k]").forEach(b=>b.onclick=async()=>results(await get(b.dataset.k)));
+  $$("[data-k]").forEach(b=>b.onclick=async()=>results({...await get(b.dataset.k),key:b.dataset.k}));
 }
 me?start():login();

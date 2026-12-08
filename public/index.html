@@ -1,5 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SPACECOUNT</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <style>
 :root{--ink:#14233b;--line:#cfd6e0;--ok:#15803d;--no:#b91c1c;--warn:#b45309}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 "Segoe UI",system-ui,sans-serif;background:#eef1f5;color:var(--ink);padding-bottom:60px}
@@ -13,6 +14,8 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
 .id{font-family:Consolas,monospace}#login{max-width:340px;margin:10vh auto}#login h1{letter-spacing:6px;text-align:center}#login input,#login button{width:100%;margin-top:8px}
 footer{position:fixed;left:12px;bottom:8px;display:flex;gap:8px;align-items:center;font-size:12px;background:#fff;padding:5px 9px;border-radius:6px}footer img{height:28px}
 #msg{position:fixed;right:12px;bottom:50px;background:var(--ink);color:#fff;padding:10px 14px;border-radius:6px;max-width:60vw}#msg:empty{display:none}
+.id small{display:inline-block;min-width:46px;color:#64748b;font:11px "Segoe UI",system-ui,sans-serif}.muted{color:#64748b}
+th.mh{background:#fef3c7}td select,td input{width:100%;min-width:120px;padding:5px 6px;font-size:13px;background:#fffbe6}
 </style></head><body><div id="app"></div><div id="msg"></div>
 <footer><img src="logo.png" alt="" onerror="this.remove()">Built by Improve Biz Solutions LLC</footer>
-<script src="app.js"></script></body></html>
+<script src="report.js"></script><script src="app.js"></script></body></html>
