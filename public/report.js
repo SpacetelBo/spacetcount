@@ -23,7 +23,7 @@ async function buildWorkbook(d,X=ExcelJS){
   const ws=wb.addWorksheet("Hard Count",{views:[{state:"frozen",ySplit:3}],properties:{tabColor:{argb:"FF"+NAVY}},
     pageSetup:{orientation:"landscape",fitToPage:true,fitToWidth:1,fitToHeight:0,paperSize:1,printTitlesRow:"3:3"}});
   const hasManual=rows.some(r=>r.act||r.adate||r.rcpt||r.ctn);      // activation details are entered in the web page, never in Excel
-  const cols=[["S.No",6],["Result",12],["Product Name",32],["IMEI 1",19],["IMEI 2",19],["ICCID",24],["Findings (Order / Zoho Transfer History)",62],
+  const cols=[["S.No",6],["Result",12],["Product Name",32],["Vendor SKU",16],["Location",30],["IMEI 1",19],["IMEI 2",19],["ICCID",24],["Findings (Order / Zoho Transfer History)",62],
     ...(hasManual?[["Activation Status",17],["Active Date",14],["Receipt ID",19],["CTN Number",19]]:[])];
   cols.forEach(([,w],i)=>ws.getColumn(i+1).width=w);
   const NC=cols.length;
@@ -40,20 +40,20 @@ async function buildWorkbook(d,X=ExcelJS){
     const row=ws.getRow(4+i),{imei,iccid}=splitIds(r.ids),k=C[r.status];
     const find=(r.notes||[]).map(x=>"• "+x).join("\n"),prod=r.product||(r.status==="Overage"?NOT_IN_INV:"");
     const dt=/^\d{4}-\d\d-\d\d$/.test(r.adate||"")?new Date(r.adate+"T00:00:00Z"):null;
-    const v=[i+1,r.status,prod,imei[0]||"",imei.slice(1).join("\n"),iccid.join("\n"),find,...(hasManual?[r.act||"",dt,r.rcpt||"",r.ctn||""]:[])];
+    const v=[i+1,r.status,prod,r.sku||"",r.loc||"",imei[0]||"",imei.slice(1).join("\n"),iccid.join("\n"),find,...(hasManual?[r.act||"",dt,r.rcpt||"",r.ctn||""]:[])];
     v.forEach((val,j)=>{
       const c=row.getCell(j+1);c.value=val===""?null:val;c.border=box;c.font={size:10};
-      c.alignment={vertical:"middle",wrapText:true,horizontal:[0,1,7,8].includes(j)?"center":"left"};
+      c.alignment={vertical:"middle",wrapText:true,horizontal:[0,1,3,9,10].includes(j)?"center":"left"};
       c.fill=fill(k.tint);
-      if([3,4,5,9,10].includes(j))c.numFmt="@";                    // keep long IMEI / ICCID / receipt numbers as text
+      if([5,6,7,11,12].includes(j))c.numFmt="@";                    // keep long IMEI / ICCID / receipt numbers as text
     });
     const rc=row.getCell(2);rc.fill=fill(k.dark);rc.font={...white,size:10};
     if(hasManual){
-      row.getCell(9).numFmt="mm/dd/yyyy";
-      if(r.act==="Active"){const c=row.getCell(8);c.fill=fill("BBF7D0");c.font={bold:true,size:10,color:{argb:"FF166534"}}}
-      if(r.act==="Not Active"){const c=row.getCell(8);c.fill=fill("FECACA");c.font={bold:true,size:10,color:{argb:"FF991B1B"}}}
+      row.getCell(11).numFmt="mm/dd/yyyy";
+      if(r.act==="Active"){const c=row.getCell(10);c.fill=fill("BBF7D0");c.font={bold:true,size:10,color:{argb:"FF166534"}}}
+      if(r.act==="Not Active"){const c=row.getCell(10);c.fill=fill("FECACA");c.font={bold:true,size:10,color:{argb:"FF991B1B"}}}
     }
-    row.height=Math.max(21,Math.max(lines(find,64),lines(prod,32),imei.length>2?imei.length-1:1,iccid.length)*13.5+7);
+    row.height=Math.max(21,Math.max(lines(find,64),lines(prod,32),lines(r.loc,30),imei.length>2?imei.length-1:1,iccid.length)*13.5+7);
   });
   ws.autoFilter={from:{row:3,column:1},to:{row:3+Math.max(rows.length,1),column:NC}};
 

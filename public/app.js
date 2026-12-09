@@ -42,6 +42,14 @@ const sid=s=>{s=String(s??"").trim();return (s.match(/^8022\d(\d{3})\b/)||s.matc
 const label=id=>stores[id]?.name||id;
 const place=v=>stores[sid(v)]?label(sid(v)):String(v||"unknown");
 const ids=v=>String(v??"").match(/\d{14,22}/g)||[];
+/* SIM rule: of all SIM kits, only these 4 models (5 SKUs) are counted. Phones and other products are not affected. */
+const SIM_SKU={SSGN4012:"BYOD pSIM Kit 5GSA (AR)",SSGN4011:"BYOD 3-in-1 SIM Kit (AR)",SSGN4002:"Universal SIM Card Kit",SSGN4009:"BYOD All-in-One SIM Kit",SSGN4003:"Universal SIM Card Kit"};
+const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+const SIM_NAMES=new Set(Object.values(SIM_SKU).map(norm));
+const SIM_BY_NAME=Object.entries(SIM_SKU).reduce((o,[k,n])=>{(o[norm(n)]??=[]).push(k);return o},{});
+const isSim=x=>(x.i.length&&x.i.every(v=>v.length>16))||/sim\s*(kit|card)|\besim\b|\bpsim\b/i.test(x.p||"");
+const keepItem=x=>!isSim(x)||!!SIM_SKU[String(x.k||"").trim().toUpperCase()]||SIM_NAMES.has(norm(x.p));
+const skuOf=x=>x.k||(SIM_BY_NAME[norm(x.p)]||[]).join(" / ");
 const book=async f=>XLSX.read(await f.arrayBuffer(),{dense:true});
 const grid=ws=>XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:""});
 function table(wb,need){
@@ -105,7 +113,7 @@ function reports(){
 }
 const options=()=>'<option value="">Select location</option>'+Object.keys(stores).sort().map(i=>`<option value="${i}">${esc(stores[i].name)} (${esc(stores[i].uid)})${meta.files["aged/"+i]?" ✓":""}</option>`).join("");
 function aged(){
-  $("main").innerHTML=`<section><h3>Aged inventory by store</h3><p>Select the store, then choose its file.</p><select id="s">${options()}</select> <input type="file" id="f" accept=".xlsx,.xls,.csv"><div id="cur"></div></section>`;
+  $("main").innerHTML=`<section><h3>Aged inventory by store</h3><p>Select the store, then choose its file.</p><select id="s">${options()}</select> <input type="file" id="f" accept=".xlsx,.xls,.csv"><div id="cur"></div><p class="muted">${meta.files.idx?`All-stores lookup: ${meta.files.idx.n} items, updated ${esc(meta.files.idx.at)}.`:"All-stores lookup is empty. Upload the all-stores aged report once."}</p></section>`;
   $("#s").onchange=()=>{const s=$("#s").value;$("#cur").innerHTML=meta.files["aged/"+s]?`<table>${slotRow("aged/"+s,"Current file",false)}</table>`:"";bind(aged)};
   $("#f").onchange=async e=>{
     const s=$("#s").value,file=e.target.files[0];e.target.value="";
@@ -114,12 +122,25 @@ function aged(){
     const {h,rows}=table(await book(file),["Location Name","IMEI 1","IMEI 2","ICCID","Status"]),c=n=>h.indexOf(n);
     const mine=rows.filter(r=>sid(r[c("Location Name")])===s),locs=new Set(rows.map(r=>sid(r[c("Location Name")])).filter(Boolean));
     if(!mine.length)return alert(`Location mismatch: you selected ${s}, but the file is for ${[...locs].slice(0,5).join(", ")||"no recognised store"}.`);
-    if(locs.size>1&&!confirm(`This file covers ${locs.size} locations. Load only store ${s}?`))return say("Upload cancelled.");
-    const items=mine.filter(r=>String(r[c("Status")]).trim().toUpperCase()==="AVAILABLE").map(r=>({p:r[c("Product Name")],i:[...new Set(["IMEI 1","IMEI 2","ICCID"].flatMap(x=>ids(r[c(x)])))]})).filter(x=>x.i.length);
+    const sc=h.findIndex(x=>/vendor.*sku/i.test(x))>=0?h.findIndex(x=>/vendor.*sku/i.test(x)):h.findIndex(x=>/sku/i.test(x));
+    const mk=r=>({p:String(r[c("Product Name")]||"").trim(),k:sc>=0?String(r[sc]||"").trim():"",l:String(r[c("Location Name")]||"").trim(),i:[...new Set(["IMEI 1","IMEI 2","ICCID"].flatMap(x=>ids(r[c(x)])))]});
+    const avail=r=>String(r[c("Status")]).trim().toUpperCase()==="AVAILABLE";
+    const all=mine.filter(avail).map(mk).filter(x=>x.i.length);
+    const items=all.filter(keepItem),skipped=all.length-items.length;
     if(!items.length)return alert("No AVAILABLE serialized items for this store.");
     const v=Date.now();
     await put(`d/aged/${s}/${v}`,items);
     await save("aged/"+s,info(v,file,items.length));
+    let lookupMsg="";
+    if(locs.size>1){   /* all-stores file: also build the lookup used to show where any scanned IMEI is located */
+      const sh={};let n=0;
+      for(const r of rows.filter(avail)){const x=mk(r);if(!x.i.length||!keepItem(x))continue;n++;for(const id of x.i)(sh[id.slice(-2)]??={})[id]=[x.p,skuOf(x),x.l]}
+      const e=Object.entries(sh),v2=Date.now();
+      for(let i=0;i<e.length;i+=5){say(`Saving all-store lookup ${Math.round(i/e.length*100)}%`,1);await Promise.all(e.slice(i,i+5).map(([k,d])=>put(`d/idx/${v2}/${k}`,d)))}
+      await save("idx",info(v2,file,n));
+      lookupMsg=` All-stores lookup updated (${n} items, ${locs.size} stores).`;
+    }else lookupMsg=" This file has only one store, so the all-stores lookup was not changed.";
+    say(`Saved ${items.length} items for this store.${lookupMsg}${skipped?` ${skipped} other SIM items were skipped.`:""}`,1);
     aged();
   };
 }
@@ -148,9 +169,26 @@ function count(store,o={}){
   const key=`draft-${me.name}-${store}`,rev=o.rev||1,miss=o.missing||[];
   let list=o.list?[...o.list]:JSON.parse(localStorage.getItem(key)||"[]");
   $("#s").disabled=$("#go").disabled=true;
-  $("#work").innerHTML=`${rev>1?`<section style="border-color:var(--warn)"><b>Recount #${rev}</b>: your ${list.length} earlier scans are loaded. Scan the missing items and press Submit count again.<div id="miss"></div></section>`:""}<div class="two"><section><p>Scan or type an IMEI or ICCID, then press Enter. You can also paste a list.</p><textarea id="in" rows="3" style="width:100%"></textarea><div class="row"><button id="add">Add</button><button class="q" id="cancel">Change location</button></div></section><section><b id="n"></b><div id="l" style="max-height:50vh;overflow:auto"></div></section></div><button class="go" id="sub">Submit count</button>`;
-  const draw=()=>{localStorage.setItem(key,JSON.stringify(list));$("#n").textContent=`${list.length} scanned`;$("#l").innerHTML=list.map((v,i)=>`<div class="row">${i+1}. <span class="id">${v}</span><button class="q" data-r="${i}" aria-label="Remove">✕</button></div>`).reverse().join("");
-    if(rev>1){const left=miss.filter(m=>!m.ids.some(i=>list.includes(i)));$("#miss").innerHTML=`<p><b>Still to find: ${left.length}</b></p>`+left.map(m=>`<div class="row"><span class="id">${esc(m.ids.join(" / "))}</span> ${esc(m.product)}</div>`).join("")}};
+  $("#work").innerHTML=`${rev>1?`<section style="border-color:var(--warn)"><b>Recount #${rev}</b>: your ${list.length} earlier scans are loaded. Scan the missing items and press Submit count again.<div id="miss"></div></section>`:""}<div class="two" style="grid-template-columns:1fr 2fr"><section><p>Scan or type an IMEI or ICCID, then press Enter. You can also paste a list.</p><textarea id="in" rows="3" style="width:100%"></textarea><div class="row"><button id="add">Add</button><button class="q" id="cancel">Change location</button></div></section><section><b id="n"></b><div id="l" style="max-height:60vh;overflow:auto"></div></section></div><button class="go" id="sub">Submit count</button>`;
+  let inv=null,idxV=null;const far=new Map(),shards={};
+  const shard=(v,k)=>shards[v+k]??=get(`d/idx/${v}/${k}`).catch(()=>null);
+  const look=async id=>{if(far.has(id)||!idxV)return;far.set(id,undefined);let r=null;try{r=(await shard(idxV,id.slice(-2)))?.[id]||null}catch{}far.set(id,r);draw()};
+  const draw=()=>{localStorage.setItem(key,JSON.stringify(list));
+    const rowOf=v=>{const x=inv?.get(v);
+      if(x)return {t:"here",p:x.p,k:skuOf(x)||"–",l:x.l||label(store)};
+      if(!inv)return {t:"wait"};
+      if(!idxV)return {t:"nolookup",p:"Not in this store's file",k:"",l:"(all-stores report not loaded)"};
+      const f=far.get(v);
+      if(f===undefined)return {t:"wait"};
+      return f?{t:"other",p:f[0],k:f[1]||skuOf({p:f[0]})||"–",l:f[2]}:{t:"abo",p:"Not in ABO",k:"Not in ABO",l:"Not in ABO"}};
+    const R=list.map(rowOf),cnt=t=>R.filter(r=>r.t===t).length;
+    $("#n").textContent=`${list.length} scanned`+(inv?` · ${cnt("here")} in this store · ${cnt("other")} in another store · ${cnt("abo")} not in ABO`:"");
+    const bg={here:"#dcfce7",other:"#fef3c7",abo:"#fee2e2",nolookup:"#fef3c7"},fg={abo:"#b91c1c"};
+    $("#l").innerHTML=list.length?`<table><tr><th>#</th><th>IMEI / ICCID</th><th>Product Name</th><th>Vendor SKU</th><th>Location</th><th></th></tr>${list.map((v,i)=>{const r=R[i];
+      return `<tr style="${bg[r.t]?"background:"+bg[r.t]+";":""}${fg[r.t]?"color:"+fg[r.t]+";font-weight:600":""}"><td>${i+1}</td><td class="id">${v}</td><td>${r.t==="wait"?"Looking up…":esc(r.p)}</td><td>${esc(r.k||"")}</td><td>${esc(r.l||"")}</td><td><button class="q" data-r="${i}" aria-label="Remove">✕</button></td></tr>`}).reverse().join("")}</table>`:"";
+    if(rev>1){const left=miss.filter(m=>!m.ids.some(i=>list.includes(i)));$("#miss").innerHTML=`<p><b>Still to find: ${left.length}</b></p>`+left.map(m=>`<div class="row"><span class="id">${esc(m.ids.join(" / "))}</span> ${esc(m.product)}</div>`).join("")}
+    if(inv)list.forEach(v=>{if(!inv.has(v))look(v)})};
+  (async()=>{try{const m=await get("meta"),f=m.files["aged/"+store],map=new Map();idxV=m.files.idx?.v||null;for(const x of (await get(`d/aged/${store}/${f.v}`)).filter(keepItem))x.i.forEach(i=>map.set(i,x));inv=map}catch{inv=new Map()}draw()})();
   const add=()=>{const bad=[],dup=[];for(const t of $("#in").value.split(/[\n,;\t]+/)){const v=t.replace(/\s/g,"").replace(/F$/i,"");if(!v)continue;if(!/^\d{14,22}$/.test(v))bad.push(v);else if(list.includes(v))dup.push(v);else list.push(v)}$("#in").value="";if(bad.length||dup.length)say((bad.length?"Not a valid IMEI or ICCID: "+bad.join(", ")+". ":"")+(dup.length?"Already scanned: "+dup.join(", "):""));draw();$("#in").focus()};
   $("#in").onkeydown=e=>{if(e.key==="Enter"||e.key==="Tab"){e.preventDefault();add()}};
   $("#in").onpaste=()=>setTimeout(add);
@@ -164,9 +202,13 @@ async function reconcile(store,list,rev=1){
   say("Comparing and tracing…",1);
   meta=await get("meta");
   const f0=meta.files["aged/"+store];if(!f0)throw Error("The inventory file was removed. Ask the admin.");
-  const items=await get(`d/aged/${store}/${f0.v}`),scan=new Set(list),known=new Set();
-  const rows=items.map(x=>{x.i.forEach(i=>known.add(i));return {status:x.i.some(i=>scan.has(i))?"Matched":"Missing",ids:x.i,product:x.p,notes:[]}});
-  for(const i of list)if(!known.has(i))rows.push({status:"Overage",ids:[i],product:"",notes:[]});
+  const items=(await get(`d/aged/${store}/${f0.v}`)).filter(keepItem),scan=new Set(list),known=new Set();
+  const rows=items.map(x=>{x.i.forEach(i=>known.add(i));return {status:x.i.some(i=>scan.has(i))?"Matched":"Missing",ids:x.i,product:x.p,sku:skuOf(x),loc:x.l||label(store),notes:[]}});
+  const xv=meta.files.idx?.v,sh={};
+  for(const i of list)if(!known.has(i)){
+    let f=null;if(xv){try{f=(await (sh[i.slice(-2)]??=get(`d/idx/${xv}/${i.slice(-2)}`)))?.[i]||null}catch{}}
+    rows.push(f?{status:"Overage",ids:[i],product:f[0],sku:f[1]||skuOf({p:f[0]}),loc:f[2],notes:[]}:{status:"Overage",ids:[i],product:xv?"Not in ABO":"",sku:xv?"Not in ABO":"",loc:xv?"Not in ABO":"",notes:[]});
+  }
   const cache={},load=k=>cache[k]??=get(k),orders={};
   for(const y of meta.years){const f=meta.files[y+"/orders"];if(f)Object.assign(orders,await load(`d/${y}/orders/${f.v}`))}
   for(const r of rows.filter(r=>r.status!=="Matched")){
@@ -201,9 +243,9 @@ function results(d,mail){
   const col={Missing:"--no",Overage:"--warn",Matched:"--ok"},admin=me.role==="admin",rows=reportRows(d),n=counts(rows);
   const ids=r=>r.ids.map(i=>`<div><small>${IDKIND(i)==="imei"?"IMEI":"ICCID"}</small>${esc(i)}</div>`).join("");
   const manual=(r,i)=>r.status==="Matched"?`<td colspan="4" class="muted">–</td>`:`<td><select data-i="${i}" data-f="act">${["","Active","Not Active"].map(o=>`<option${(r.act||"")===o?" selected":""}>${o}</option>`).join("")}</select></td><td><input type="date" data-i="${i}" data-f="adate" value="${esc(r.adate)}"></td><td><input data-i="${i}" data-f="rcpt" value="${esc(r.rcpt)}" placeholder="Receipt ID"></td><td><input data-i="${i}" data-f="ctn" value="${esc(r.ctn)}" placeholder="CTN no."></td>`;
-  $("main").innerHTML=`<section><h3>${esc(d.name)}</h3><p>${esc(d.at)}, counted by ${esc(d.by)}, ${d.scanned} scans${(d.rev||1)>1?` (Recount #${d.rev})`:""}</p><div class="row">${ORDER.map(s=>`<b style="color:var(${col[s]})">${s}: ${n[s]}</b>`).join("")}<button id="x">Download Excel</button><button class="q" id="mail">Email to back office</button>${admin?`<button id="save">Save updates</button>`:""}${d.scans?`<button class="go" id="again">Scan again / add missing items</button>`:""}</div><p id="ms" class="muted">${mail==="sent"?"✔ Results emailed to the back office.":mail==="failed"?"⚠ The email was not sent. Press “Email to back office” to try again.":""}</p></section><section><table><tr><th>Result</th><th>IMEI / ICCID</th><th>Product Name</th><th>Findings (Order / Zoho Transfer History)</th>${admin?`<th class="mh">Activation Status</th><th class="mh">Active Date</th><th class="mh">Receipt ID</th><th class="mh">CTN Number</th>`:""}</tr><tbody id="tb">${rows.map((r,i)=>`<tr><td style="color:var(${col[r.status]})"><b>${esc(r.status)}</b></td><td class="id">${ids(r)}</td><td>${esc(r.product||(r.status==="Overage"?NOT_IN_INV:""))}</td><td>${r.notes.map(esc).join("<br>")}</td>${admin?manual(r,i):""}</tr>`).join("")}</tbody></table></section>`;
+  $("main").innerHTML=`<section><h3>${esc(d.name)}</h3><p>${esc(d.at)}, counted by ${esc(d.by)}, ${d.scanned} scans${(d.rev||1)>1?` (Recount #${d.rev})`:""}</p><div class="row">${ORDER.map(s=>`<b style="color:var(${col[s]})">${s}: ${n[s]}</b>`).join("")}<button id="x">Download Excel</button>${admin?`<button class="q" id="mail">Email to back office</button>`:""}${admin?`<button id="save">Save updates</button>`:""}${d.scans?`<button class="go" id="again">Scan again / add missing items</button>`:""}</div><p id="ms" class="muted">${mail==="sent"?"✔ Results emailed to the back office.":mail==="failed"?(admin?"⚠ The email was not sent. Press “Email to back office” to try again.":"⚠ The email was not sent. Please tell the admin, who can resend it from History."):""}</p></section><section><table><tr><th>Result</th><th>IMEI / ICCID</th><th>Product Name</th><th>Vendor SKU</th><th>Location</th><th>Findings (Order / Zoho Transfer History)</th>${admin?`<th class="mh">Activation Status</th><th class="mh">Active Date</th><th class="mh">Receipt ID</th><th class="mh">CTN Number</th>`:""}</tr><tbody id="tb">${rows.map((r,i)=>`<tr><td style="color:var(${col[r.status]})"><b>${esc(r.status)}</b></td><td class="id">${ids(r)}</td><td>${esc(r.product||(r.status==="Overage"?NOT_IN_INV:""))}</td><td>${esc(r.sku||"")}</td><td>${esc(r.loc||"")}</td><td>${r.notes.map(esc).join("<br>")}</td>${admin?manual(r,i):""}</tr>`).join("")}</tbody></table></section>`;
   $("#x").onclick=async()=>{say("Building Excel…",1);saveFile(await buildWorkbook(d),reportName(d));say("Excel downloaded.")};
-  $("#mail").onclick=async e=>{e.target.disabled=true;say("Sending email…",1);try{await sendMail(d);say("Email sent to the back office.");$("#ms").textContent="✔ Results emailed to the back office."}catch(err){say("Email failed: "+err.message,1)}finally{e.target.disabled=false}};
+  if(admin)$("#mail").onclick=async e=>{e.target.disabled=true;say("Sending email…",1);try{await sendMail(d);say("Email sent to the back office.");$("#ms").textContent="✔ Results emailed to the back office."}catch(err){say("Email failed: "+err.message,1)}finally{e.target.disabled=false}};
   if(d.scans)$("#again").onclick=()=>recount(d,rows.filter(r=>r.status==="Missing"));
   if(admin){
     let t;const saveNow=async()=>{clearTimeout(t);const {key,...rec}=d;if(!key)return say("Cannot save: this count has no record key.");try{await put(key,rec);say("Updates saved.")}catch{}};
