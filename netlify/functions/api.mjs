@@ -14,6 +14,7 @@ async function mail({to,subject,html,attachments}){
     body:JSON.stringify({from:env("MAIL_FROM"),to:[].concat(to),subject,html,attachments})});
   if(!r.ok){const j=await r.json().catch(()=>({}));throw Error("Email could not be sent: "+(j.message||"Resend error "+r.status))}
 }
+const short=s=>String(s??"").replace(/\b(?:8022\d)?(\d{3}):\s*(?:Spacetel\s+LLC\s*-\s*)?/gi,"$1 - ");
 const BACKOFFICE=()=>env("BACKOFFICE_EMAIL")||"backoffice@spacetelllc.com";
 export default async req=>{
   if(!env("SECRET"))return out({error:"Set the SECRET environment variable in Netlify, then redeploy."},500);
@@ -83,11 +84,11 @@ export default async req=>{
     const rows=rec.rows||[],n=s=>rows.filter(r=>r.status===s).length,rev=rec.rev||1;
     const checked=rows.filter(r=>r.status!=="Matched"&&r.act),e=s=>String(s??"").replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
     const missing=rows.filter(r=>r.status==="Missing");
-    const subject=`Hard Count - ${rec.name} - ${n("Missing")} Missing, ${n("Overage")} Overage${rev>1?` (Recount #${rev})`:""}`;
+    const subject=`Hard Count - ${short(rec.name)} - ${n("Missing")} Missing, ${n("Overage")} Overage${rev>1?` (Recount #${rev})`:""}`;
     const cell="padding:6px 10px;border:1px solid #cfd6e0";
     const html=`<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#14233b">
 <h2 style="margin:0 0 8px">Hard Count ${rev>1?`Recount #${rev}`:"Submitted"}</h2>
-<p style="margin:0 0 12px"><b>${e(rec.name)}</b><br>${e(rec.at)} &middot; counted by ${e(rec.by)} &middot; ${rec.scanned} scans</p>
+<p style="margin:0 0 12px"><b>${e(short(rec.name))}</b><br>${e(rec.at)} &middot; counted by ${e(rec.by)} &middot; ${rec.scanned} scans</p>
 <table style="border-collapse:collapse"><tr><td style="${cell};background:#dcfce7"><b>Matched</b></td><td style="${cell}">${n("Matched")}</td>
 <td style="${cell};background:#fee2e2"><b>Missing</b></td><td style="${cell}">${n("Missing")}</td>
 <td style="${cell};background:#fef3c7"><b>Overage</b></td><td style="${cell}">${n("Overage")}</td></tr></table>
@@ -97,6 +98,15 @@ ${missing.length?`<p style="margin:14px 0 6px"><b>Missing items${missing.length>
     try{await mail({to:BACKOFFICE(),subject,html,attachments:[{filename:name,content:String(b.file)}]})}
     catch(err){return out({error:err.message},502)}
     return out({ok:1});
+  }
+  if(b.action==="comments"){   /* Manager Comments: the counter who submitted the count (or an admin) */
+    if(!k.startsWith("audit/"))return out({error:"Count not found."},404);
+    const rec=await db.get(k,{type:"json"});
+    if(!rec)return out({error:"Count not found."},404);
+    if(!admin&&rec.by!==me.n)return out({error:"You can only add comments to your own counts."},403);
+    const m=b.mgr&&typeof b.mgr==="object"?b.mgr:{};
+    for(const r of rec.rows||[])if(r.status!=="Matched")r.mgr=String(m[r.ids.join("|")]||"").slice(0,500);
+    await db.setJSON(k,rec);return out({ok:1});
   }
   if(!admin)return out({error:"Admin access required."},403);
   if(b.action==="put"&&k!=="users"&&k!=="admins"&&!k.startsWith("otp/")){await db.setJSON(k,b.data);return out({ok:1})}

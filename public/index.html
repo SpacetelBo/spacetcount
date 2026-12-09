@@ -15,13 +15,16 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
 footer{position:fixed;left:12px;bottom:8px;display:flex;gap:8px;align-items:center;font-size:12px;background:#fff;padding:5px 9px;border-radius:6px}footer img{height:28px}
 #msg{position:fixed;right:12px;bottom:50px;background:var(--ink);color:#fff;padding:10px 14px;border-radius:6px;max-width:60vw}#msg:empty{display:none}
 .id small{display:inline-block;min-width:46px;color:#64748b;font:11px "Segoe UI",system-ui,sans-serif}.muted{color:#64748b}
-th.mh{background:#fef3c7}td select,td input{width:100%;min-width:120px;padding:5px 6px;font-size:13px;background:#fffbe6}
+th.mh{background:#fef3c7}td textarea{width:100%;min-width:0;padding:5px 6px;font-size:13px;background:#fffbe6;resize:vertical}td select,td input{width:100%;min-width:120px;padding:5px 6px;font-size:13px;background:#fffbe6}
 .sc{border:1px solid var(--line);border-left:6px solid var(--ok);border-radius:8px;margin-top:12px;background:#fff;padding:0;overflow:hidden}.sc.warn{border-left-color:var(--warn)}.sc.no{border-left-color:var(--no)}
 .sc-h{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:14px 18px 10px}.sc-n{font-size:20px;font-weight:700}.sc-s{color:#64748b;font-size:13px;margin-top:2px}
 .pill{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:#dcfce7;color:#166534;white-space:nowrap}.pill.warn{background:#fef3c7;color:#92400e}.pill.no{background:#fee2e2;color:#991b1b}
 .sc-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1px;background:var(--line);border-top:1px solid var(--line)}.sc-g>div{background:#fafbfd;padding:10px 18px}
 .sc-g small{display:block;color:#64748b;font-size:11px;text-transform:uppercase;letter-spacing:.6px;margin-bottom:2px}.sc-g span{color:#64748b;font-size:12px;word-break:break-all}
 .sc-m{padding:10px 18px;background:#fffbeb;color:#92400e;font-size:13px}.old{color:var(--warn);font-weight:600}
+.wide{width:min(97vw,1900px);margin-left:calc(50% - min(97vw,1900px)/2)}
+table.fit{table-layout:fixed;min-width:1400px}table.fit.adm{min-width:2100px}.fit td,.fit th{overflow-wrap:anywhere}.fit td select,.fit td input{min-width:0}
+.rs{display:inline-block;color:#fff;font-weight:600;padding:2px 11px;border-radius:999px;font-size:12px}.chip{padding:4px 12px;border-radius:6px;border:1px solid}
 </style></head><body><div id="app"></div><div id="msg"></div>
 <footer><img src="logo.png" alt="" onerror="this.remove()">Built by Improve Biz Solutions LLC</footer>
 <script src="report.js"></script><script src="app.js"></script></body></html>

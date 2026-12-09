@@ -39,8 +39,8 @@ async function start(tab){
   admin?(tab||aged)():audit();
 }
 const sid=s=>{s=String(s??"").trim();return (s.match(/^8022\d(\d{3})\b/)||s.match(/^(\d{3})\b/)||[])[1]||""};
-const label=id=>stores[id]?.name||id;
-const place=v=>stores[sid(v)]?label(sid(v)):String(v||"unknown");
+const label=id=>short(stores[id]?.name||id);
+const place=v=>stores[sid(v)]?label(sid(v)):short(String(v||"unknown"));
 const ids=v=>String(v??"").match(/\d{14,22}/g)||[];
 /* SIM rule: of all SIM kits, only these 4 models (5 SKUs) are counted. Phones and other products are not affected. */
 const SIM_SKU={SSGN4012:"BYOD pSIM Kit 5GSA (AR)",SSGN4011:"BYOD 3-in-1 SIM Kit (AR)",SSGN4002:"Universal SIM Card Kit",SSGN4009:"BYOD All-in-One SIM Kit",SSGN4003:"Universal SIM Card Kit"};
@@ -126,17 +126,17 @@ const STALE=3*36e5;   /* inventory older than 3 hours is flagged */
 function storeCard(s){
   if(!s)return "";
   const t=stores[s]||{},f=meta.files["aged/"+s],old=f&&Date.now()-f.v>STALE,cls=!f?"no":old?"warn":"";
-  return `<div class="sc ${cls}"><div class="sc-h"><div><div class="sc-n">${esc(t.name||s)}</div><div class="sc-s">Store ${esc(s)}${t.uid?` · UID ${esc(t.uid)}`:""}</div></div><span class="pill ${cls}">${!f?"No inventory yet":old?"Inventory is old":"Inventory up to date"}</span></div>
+  return `<div class="sc ${cls}"><div class="sc-h"><div><div class="sc-n">${esc(short(t.name||s))}</div><div class="sc-s">Store ${esc(s)}${t.uid?` · UID ${esc(t.uid)}`:""}</div></div><span class="pill ${cls}">${!f?"No inventory yet":old?"Inventory is old":"Inventory up to date"}</span></div>
 <div class="sc-g"><div><small>Area Manager</small><b>${esc(t.am||"–")}</b>${t.email?`<br><span>${esc(t.email)}</span>`:""}</div><div><small>Regional Manager</small><b>${esc(t.rm||"–")}</b></div><div><small>Aged inventory</small><b>${f?f.n+" items":"–"}</b></div><div><small>Last updated</small><b>${f?esc(f.at):"–"}</b>${f?`<br><span>${ago(f.v)}</span>`:""}</div></div>
 ${!f?`<div class="sc-m">Waiting for the admin to upload the Aged Inventory report.</div>`:old?`<div class="sc-m">This inventory was updated ${ago(f.v)}. Ask the admin to refresh the Aged report if stock has moved since.</div>`:""}</div>`;
 }
-const options=()=>'<option value="">Select location</option>'+Object.keys(stores).sort().map(i=>`<option value="${i}">${esc(stores[i].name)} (${esc(stores[i].uid)})${meta.files["aged/"+i]?" ✓":""}</option>`).join("");
+const options=()=>'<option value="">Select location</option>'+Object.keys(stores).sort().map(i=>`<option value="${i}">${esc(short(stores[i].name))} (${esc(stores[i].uid)})${meta.files["aged/"+i]?" ✓":""}</option>`).join("");
 function aged(){
   const sids=Object.keys(meta.files).filter(k=>k.startsWith("aged/")).map(k=>k.slice(5)).sort();
   const newest=sids.reduce((m,i)=>Math.max(m,meta.files["aged/"+i].v),0),lastF=newest&&meta.files["aged/"+sids.find(i=>meta.files["aged/"+i].v===newest)];
   $("main").innerHTML=`<section><h3>Aged inventory</h3><p>Upload the Aged Inventory report for <b>all stores</b> every 1 to 2 hours. Counters then pick their store and start counting straight away. A file with only one store also works and updates just that store.</p><div class="row"><input type="file" id="f" accept=".xlsx,.xls,.csv"></div>
 <p class="muted">${lastF?`Last update: ${esc(lastF.at)} (${ago(newest)}), file ${esc(lastF.name)}, ${sids.length} stores.`:"No aged inventory uploaded yet."} ${meta.files.idx?`All-stores lookup: ${meta.files.idx.n} items, updated ${esc(meta.files.idx.at)}.`:"All-stores lookup is empty. Upload the all-stores aged report once."}</p></section>
-<section><h3>Stores with inventory (${sids.length})</h3>${sids.length?`<table><tr><th>Store</th><th>Items</th><th>Last updated</th><th>Age</th><th></th></tr>${sids.map(i=>{const f=meta.files["aged/"+i],o=Date.now()-f.v>STALE;return `<tr><td>${esc(label(i))} (${i})</td><td>${f.n}</td><td>${esc(f.at)}</td><td class="${o?"old":""}">${ago(f.v)}</td><td><button class="stop" data-d="aged/${i}">Delete</button></td></tr>`}).join("")}</table>`:"<p class=\"muted\">Nothing yet.</p>"}</section>`;
+<section><h3>Stores with inventory (${sids.length})</h3>${sids.length?`<table><tr><th>Store</th><th>Items</th><th>Last updated</th><th>Age</th><th></th></tr>${sids.map(i=>{const f=meta.files["aged/"+i],o=Date.now()-f.v>STALE;return `<tr><td>${esc(label(i))}</td><td>${f.n}</td><td>${esc(f.at)}</td><td class="${o?"old":""}">${ago(f.v)}</td><td><button class="stop" data-d="aged/${i}">Delete</button></td></tr>`}).join("")}</table>`:"<p class=\"muted\">Nothing yet.</p>"}</section>`;
   bind(aged);
   $("#f").onchange=async e=>{
     const file=e.target.files[0];e.target.value="";if(!file)return;
@@ -209,12 +209,12 @@ function count(store,o={}){
       if(!idxV)return {t:"nolookup",p:"Not in this store's file",k:"",l:"(all-stores report not loaded)"};
       const f=far.get(v);
       if(f===undefined)return {t:"wait"};
-      return f?{t:"other",p:f[0],k:f[1]||skuOf({p:f[0]})||"–",l:f[2]}:{t:"abo",p:"Not in ABO",k:"Not in ABO",l:"Not in ABO"}};
+      return f?{t:"other",p:f[0],k:f[1]||skuOf({p:f[0]})||"–",l:f[2]}:{t:"abo",p:"Not in ABO",k:"",l:""}};
     const R=list.map(rowOf),cnt=t=>R.filter(r=>r.t===t).length;
     $("#n").textContent=`${list.length} scanned`+(inv?` · ${cnt("here")} in this store · ${cnt("other")} in another store · ${cnt("abo")} not in ABO`:"");
     const bg={here:"#dcfce7",other:"#fef3c7",abo:"#fee2e2",nolookup:"#fef3c7"},fg={abo:"#b91c1c"};
     $("#l").innerHTML=list.length?`<table><tr><th>#</th><th>IMEI / ICCID</th><th>Product Name</th><th>Vendor SKU</th><th>Location</th><th></th></tr>${list.map((v,i)=>{const r=R[i];
-      return `<tr style="${bg[r.t]?"background:"+bg[r.t]+";":""}${fg[r.t]?"color:"+fg[r.t]+";font-weight:600":""}"><td>${i+1}</td><td class="id">${v}</td><td>${r.t==="wait"?"Looking up…":esc(r.p)}</td><td>${esc(r.k||"")}</td><td>${esc(r.l||"")}</td><td><button class="q" data-r="${i}" aria-label="Remove">✕</button></td></tr>`}).reverse().join("")}</table>`:"";
+      return `<tr style="${bg[r.t]?"background:"+bg[r.t]+";":""}${fg[r.t]?"color:"+fg[r.t]+";font-weight:600":""}"><td>${i+1}</td><td class="id">${v}</td><td>${r.t==="wait"?"Looking up…":esc(r.p)}</td><td>${r.t==="wait"?"":esc(dash(r.k))}</td><td>${r.t==="wait"?"":esc(r.l?short(r.l):"–")}</td><td><button class="q" data-r="${i}" aria-label="Remove">✕</button></td></tr>`}).reverse().join("")}</table>`:"";
     if(rev>1){const left=miss.filter(m=>!m.ids.some(i=>list.includes(i)));$("#miss").innerHTML=`<p><b>Still to find: ${left.length}</b></p>`+left.map(m=>`<div class="row"><span class="id">${esc(m.ids.join(" / "))}</span> ${esc(m.product)}</div>`).join("")}
     if(inv)list.forEach(v=>{if(!inv.has(v))look(v)})};
   (async()=>{try{const m=await get("meta"),f=m.files["aged/"+store],map=new Map();idxV=m.files.idx?.v||null;for(const x of (await get(`d/aged/${store}/${f.v}`)).filter(keepItem))x.i.forEach(i=>map.set(i,x));inv=map}catch{inv=new Map()}draw()})();
@@ -236,7 +236,7 @@ async function reconcile(store,list,rev=1){
   const xv=meta.files.idx?.v,sh={};
   for(const i of list)if(!known.has(i)){
     let f=null;if(xv){try{f=(await (sh[i.slice(-2)]??=get(`d/idx/${xv}/${i.slice(-2)}`)))?.[i]||null}catch{}}
-    rows.push(f?{status:"Overage",ids:[i],product:f[0],sku:f[1]||skuOf({p:f[0]}),loc:f[2],notes:[]}:{status:"Overage",ids:[i],product:xv?"Not in ABO":"",sku:xv?"Not in ABO":"",loc:xv?"Not in ABO":"",notes:[]});
+    rows.push(f?{status:"Overage",ids:[i],product:f[0],sku:f[1]||skuOf({p:f[0]}),loc:f[2],notes:[]}:{status:"Overage",ids:[i],product:xv?"Not in ABO":"",sku:"",loc:"",notes:[]});
   }
   const cache={},load=k=>cache[k]??=get(k),orders={};
   for(const y of meta.years){const f=meta.files[y+"/orders"];if(f)Object.assign(orders,await load(`d/${y}/orders/${f.v}`))}
@@ -247,7 +247,7 @@ async function reconcile(store,list,rev=1){
       for(const id of r.ids)for(const h of (await load(`d/${y}/${type}/${f.v}/${id.slice(-2)}`))?.[id]||[]){
         const k=type==="serial"?"o"+h[0]:"z"+h[4]+h[0]+h[1];if(seen.has(k))continue;seen.add(k);
         if(type==="serial"){const o=orders[h[0]];r.notes.push(`Order ${h[0]}, shipped ${String(h[1]).slice(0,10)}: ${o?`ordered to ${place(o[0])} (${o[2]})`:"not found in Order History"}`)}
-        else r.notes.push(`Zoho transfer ${String(h[2]).slice(0,10)}: ${place(h[0])} to ${place(h[1])} (column "${h[3]}")`);
+        else r.notes.push(`Zoho transfer ${String(h[2]).slice(0,10)}: ${place(h[0])} to ${place(h[1])}`);
       }
     }
     if(!r.notes.length)r.notes=["No history in uploaded reports"];
@@ -269,15 +269,22 @@ function recount(d,missing){
 }
 function results(d,mail){
   d.ts??=+String(d.key||"").slice(6).split("-")[0]||Date.now();
-  const col={Missing:"--no",Overage:"--warn",Matched:"--ok"},admin=me.role==="admin",rows=reportRows(d),n=counts(rows);
+  const admin=me.role==="admin",rows=reportRows(d),n=counts(rows),RC=COLORS;
   const ids=r=>r.ids.map(i=>`<div><small>${IDKIND(i)==="imei"?"IMEI":"ICCID"}</small>${esc(i)}</div>`).join("");
   const manual=(r,i)=>r.status==="Matched"?`<td colspan="4" class="muted">–</td>`:`<td><select data-i="${i}" data-f="act">${["","Active","Not Active"].map(o=>`<option${(r.act||"")===o?" selected":""}>${o}</option>`).join("")}</select></td><td><input type="date" data-i="${i}" data-f="adate" value="${esc(r.adate)}"></td><td><input data-i="${i}" data-f="rcpt" value="${esc(r.rcpt)}" placeholder="Receipt ID"></td><td><input data-i="${i}" data-f="ctn" value="${esc(r.ctn)}" placeholder="CTN no."></td>`;
-  $("main").innerHTML=`<section><h3>${esc(d.name)}</h3><p>${esc(d.at)}, counted by ${esc(d.by)}, ${d.scanned} scans${(d.rev||1)>1?` (Recount #${d.rev})`:""}</p><div class="row">${ORDER.map(s=>`<b style="color:var(${col[s]})">${s}: ${n[s]}</b>`).join("")}<button id="x">Download Excel</button>${admin?`<button class="q" id="mail">Email to back office</button>`:""}${admin?`<button id="save">Save updates</button>`:""}${d.scans?`<button class="go" id="again">Scan again / add missing items</button>`:""}</div><p id="ms" class="muted">${mail==="sent"?"✔ Results emailed to the back office.":mail==="failed"?(admin?"⚠ The email was not sent. Press “Email to back office” to try again.":"⚠ The email was not sent. Please tell the admin, who can resend it from History."):""}</p></section><section><table><tr><th>Result</th><th>IMEI / ICCID</th><th>Product Name</th><th>Vendor SKU</th><th>Location</th><th>Findings (Order / Zoho Transfer History)</th>${admin?`<th class="mh">Activation Status</th><th class="mh">Active Date</th><th class="mh">Receipt ID</th><th class="mh">CTN Number</th>`:""}</tr><tbody id="tb">${rows.map((r,i)=>`<tr><td style="color:var(${col[r.status]})"><b>${esc(r.status)}</b></td><td class="id">${ids(r)}</td><td>${esc(r.product||(r.status==="Overage"?NOT_IN_INV:""))}</td><td>${esc(r.sku||"")}</td><td>${esc(r.loc||"")}</td><td>${r.notes.map(esc).join("<br>")}</td>${admin?manual(r,i):""}</tr>`).join("")}</tbody></table></section>`;
+  const cm=(r,i,f,ph)=>r.status==="Matched"?`<td class="muted">–</td>`:`<td><textarea rows="2" data-i="${i}" data-f="${f}" placeholder="${ph}">${esc(r[f])}</textarea></td>`;
+  const chip=s=>`<b class="chip" style="background:#${RC[s].tint};color:#${RC[s].dark};border-color:#${RC[s].dark}">${s}: ${n[s]}</b>`;
+  const msg=mail==="sent"?"✔ Results emailed to the back office.":mail==="failed"?(admin?"⚠ The email was not sent. Press “Email to back office” to try again.":"⚠ The email was not sent. Please tell the admin, who can resend it from History."):"";
+  $("main").innerHTML=`<div class="wide"><section><h3>${esc(short(d.name))}</h3><p>${esc(d.at)}, counted by ${esc(d.by)}, ${d.scanned} scans${(d.rev||1)>1?` (Recount #${d.rev})`:""}</p><div class="row">${ORDER.map(chip).join("")}<button id="x">Download Excel</button>${admin?`<button class="q" id="mail">Email to back office</button>`:""}${d.key?`<button id="save">${admin?"Save updates":"Save comments"}</button>`:""}${d.scans?`<button class="go" id="again">Scan again / add missing items</button>`:""}</div><p id="ms" class="muted">${msg}</p></section>
+<section><table class="fit${admin?" adm":""}"><colgroup><col style="width:92px"><col style="width:235px"><col style="width:210px"><col style="width:96px"><col style="width:170px"><col><col style="width:200px">${admin?'<col style="width:125px"><col style="width:140px"><col style="width:135px"><col style="width:125px"><col style="width:200px">':""}</colgroup>
+<tr><th>Result</th><th>IMEI / ICCID</th><th>Product Name</th><th>Vendor SKU</th><th>Location</th><th>Findings (Order / Zoho Transfer History)</th><th class="mh">Manager Comments</th>${admin?`<th class="mh">Activation Status</th><th class="mh">Active Date</th><th class="mh">Receipt ID</th><th class="mh">CTN Number</th><th class="mh">BO Comments</th>`:""}</tr>
+<tbody id="tb">${rows.map((r,i)=>`<tr style="background:#${RC[r.status].tint}"><td><span class="rs" style="background:#${RC[r.status].dark}">${esc(r.status)}</span></td><td class="id">${ids(r)}</td><td>${esc(r.product||(r.status==="Overage"?NOT_IN_INV:""))}</td><td>${esc(dash(r.sku))}</td><td>${esc(r.loc?dash(short(r.loc)):"–")}</td><td>${(r.notes||[]).map(x=>esc(cleanNote(x))).join("<br>")}</td>${cm(r,i,"mgr","Manager comment")}${admin?manual(r,i)+cm(r,i,"bo","BO comment"):""}</tr>`).join("")}</tbody></table></section></div>`;
   $("#x").onclick=async()=>{say("Building Excel…",1);saveFile(await buildWorkbook(d),reportName(d));say("Excel downloaded.")};
   if(admin)$("#mail").onclick=async e=>{e.target.disabled=true;say("Sending email…",1);try{await sendMail(d);say("Email sent to the back office.");$("#ms").textContent="✔ Results emailed to the back office."}catch(err){say("Email failed: "+err.message,1)}finally{e.target.disabled=false}};
   if(d.scans)$("#again").onclick=()=>recount(d,rows.filter(r=>r.status==="Missing"));
-  if(admin){
-    let t;const saveNow=async()=>{clearTimeout(t);const {key,...rec}=d;if(!key)return say("Cannot save: this count has no record key.");try{await put(key,rec);say("Updates saved.")}catch{}};
+  if(d.key){
+    let t;const saveNow=async()=>{clearTimeout(t);const {key,...rec}=d;if(!key)return say("Cannot save: this count has no record key.");
+      try{if(admin)await put(key,rec);else await api("comments",{key,mgr:Object.fromEntries(d.rows.filter(r=>r.mgr).map(r=>[r.ids.join("|"),r.mgr]))});say(admin?"Updates saved.":"Comments saved.")}catch{}};
     const persist=()=>{clearTimeout(t);say("Saving…",1);t=setTimeout(saveNow,600)};
     $("#save").onclick=saveNow;
     $("#tb").addEventListener("input",e=>{const f=e.target.dataset.f;if(!f)return;rows[e.target.dataset.i][f]=e.target.value;persist()});
