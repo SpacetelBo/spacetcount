@@ -13,6 +13,13 @@
 
 Redeploy after changing variables. No npm packages are needed for email (it uses Resend's web API).
 
+## Daily use
+- **Aged inventory tab (admin):** upload the Aged Inventory report for all stores every 1 to 2 hours. One file updates every store in it. A file with a single store updates only that store. The tab lists each store with its item count and how old its data is (older than 3 hours shows in amber).
+- **Audit tab (counter):** pick a store and the store card shows the Area Manager, Regional Manager, item count and when the inventory was last updated. Then Start count. No upload is needed from the counter.
+- **History tab (admin):** tick counts (or Select all / Select older than 7, 30, 60, 90 days) and Delete selected.
+- **Reports tab (admin):** each year block has Hide / Show, and there is Hide all years. The choice is remembered in that browser.
+- Admin tab order: Aged inventory, History, Audit, Reports, Users.
+
 ## Admin accounts
 - Sign-in page > "Create admin account": name, email, password. A 6-digit code is emailed to the back office, who share it with the person. After entering the code the account is created and they are signed in.
 - "Forgot password" works the same way.
@@ -25,6 +32,6 @@ Redeploy after changing variables. No npm packages are needed for email (it uses
 
 ## Files
 - `public/index.html` page shell and styles
-- `public/app.js` sign-in, counting, results screen (admin editing), history, users
+- `public/app.js` sign-in, aged inventory upload, counting, results screen (admin editing), history, reports, users
 - `public/report.js` formatted Excel report builder (download + email attachment)
 - `netlify/functions/api.mjs` server: login, admin sign-up codes, data storage, email through Resend

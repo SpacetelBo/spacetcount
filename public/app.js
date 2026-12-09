@@ -29,14 +29,14 @@ function codeScreen(mode){
     try{await api("codeRequest",{mode,name:su?$("#an").value.trim():undefined,email:$("#ae").value.trim(),password:$("#ap").value});$("#f1").hidden=true;$("#f2").hidden=false;$("#ac").focus()}finally{b.disabled=false}};
   $("#f2").onsubmit=async e=>{e.preventDefault();enter(await api("codeVerify",{email:$("#ae").value.trim(),code:$("#ac").value.trim()}))};
 }
-async function start(){
+async function start(tab){
   meta=await get("meta")||{years:[2024,2025,2026],files:{}};
   stores=meta.files.tree?await get("d/tree/"+meta.files.tree.v):{};
-  const admin=me.role==="admin",tabs={Reports:reports,"Store inventory":aged,Users:users,History:history_,Audit:audit};
+  const admin=me.role==="admin",tabs={"Aged inventory":aged,History:history_,Audit:audit,Reports:reports,Users:users};
   app.innerHTML=`<header><b>SPACECOUNT</b>${me.photo?`<img class="av" src="${esc(me.photo)}">`:""}<span>${esc(me.name)}</span>${admin?Object.keys(tabs).map(t=>`<button class="q" data-t="${t}">${t}</button>`).join(""):""}<button class="q" id="out">Sign out</button></header><main></main>`;
   $("#out").onclick=logout;
   $$("[data-t]").forEach(b=>b.onclick=()=>tabs[b.dataset.t]());
-  admin?reports():audit();
+  admin?(tab||aged)():audit();
 }
 const sid=s=>{s=String(s??"").trim();return (s.match(/^8022\d(\d{3})\b/)||s.match(/^(\d{3})\b/)||[])[1]||""};
 const label=id=>stores[id]?.name||id;
@@ -89,7 +89,7 @@ async function save(slot,info){
   const old=meta.files[slot];
   info?meta.files[slot]=info:delete meta.files[slot];
   await put("meta",meta);
-  if(old)await api("del",{key:`d/${slot}/${old.v}/`}),await api("del",{key:`d/${slot}/${old.v}`});
+  for(const ov of [old?.v,old?.p].filter(Boolean))await api("del",{key:`d/${slot}/${ov}/`}),await api("del",{key:`d/${slot}/${ov}`});
   say(info?"Saved and locked.":"Deleted.");
 }
 const info=(v,file,n)=>({v,name:file.name,at:new Date().toLocaleString(),n});
@@ -103,44 +103,73 @@ async function upload(slot,type,file){
 }
 const slotRow=(slot,title,input=true)=>{const f=meta.files[slot];return `<tr><th>${title}</th><td>${f?`🔒 ${esc(f.name)}<br>${f.n} rows, ${f.at}`:"Not uploaded"}</td><td>${input?`<input type="file" accept=".xlsx,.xls,.csv" data-s="${slot}">`:""}${f?` <button class="stop" data-d="${slot}">Delete</button>`:""}</td></tr>`};
 function bind(redraw){
-  $$("[data-s]").forEach(i=>i.onchange=async()=>{const s=i.dataset.s;if(meta.files[s]&&!confirm("Replace the locked file?"))return redraw();await upload(s,s.split("/").pop(),i.files[0]);await start()});
+  $$("[data-s]").forEach(i=>i.onchange=async()=>{const s=i.dataset.s;if(meta.files[s]&&!confirm("Replace the locked file?"))return redraw();await upload(s,s.split("/").pop(),i.files[0]);await start(redraw)});
   $$("[data-d]").forEach(b=>b.onclick=async()=>{if(confirm("Delete this file?")){await save(b.dataset.d,null);redraw()}});
 }
+const hiddenYears=()=>new Set(JSON.parse(localStorage.getItem("hiddenYears")||"[]").map(String));
 function reports(){
-  $("main").innerHTML=`<section><h3>Calling tree</h3><table>${slotRow("tree","Spacetel Calling Tree")}</table></section>${meta.years.map(y=>`<section><h3>${y}</h3><table>${Object.entries(TYPES).map(([t,n])=>t==="returns"?`<tr><th>${n}</th><td colspan="2">To be added once a sample is shared</td></tr>`:slotRow(`${y}/${t}`,n)).join("")}</table></section>`).join("")}<button id="yr">Add year ${Math.max(...meta.years)+1}</button>`;
+  const hid=hiddenYears(),yrs=meta.years.map(String),allHidden=yrs.every(y=>hid.has(y));
+  const block=y=>{
+    const got=["orders","serial","zoho"].filter(t=>meta.files[`${y}/${t}`]).length;
+    if(hid.has(String(y)))return `<section><div class="row"><h3 style="margin:0 auto 0 0">${y}</h3><span class="muted">${got} of 3 files uploaded</span><button class="q" data-hy="${y}">Show</button></div></section>`;
+    return `<section><div class="row"><h3 style="margin:0 auto 0 0">${y}</h3><button class="q" data-hy="${y}">Hide</button></div><table>${Object.entries(TYPES).map(([t,n])=>t==="returns"?`<tr><th>${n}</th><td colspan="2">To be added once a sample is shared</td></tr>`:slotRow(`${y}/${t}`,n)).join("")}</table></section>`;
+  };
+  $("main").innerHTML=`<section><h3>Calling tree</h3><table>${slotRow("tree","Spacetel Calling Tree")}</table></section><div class="row"><button class="q" id="hy-all">${allHidden?"Show all years":"Hide all years"}</button></div>${meta.years.map(block).join("")}<button id="yr">Add year ${Math.max(...meta.years)+1}</button>`;
   bind(reports);
+  const setHid=h=>{localStorage.setItem("hiddenYears",JSON.stringify([...h]));reports()};
+  $$("[data-hy]").forEach(b=>b.onclick=()=>{const h=hiddenYears(),y=b.dataset.hy;h.has(y)?h.delete(y):h.add(y);setHid(h)});
+  $("#hy-all").onclick=()=>setHid(allHidden?new Set():new Set(yrs));
   $("#yr").onclick=async()=>{meta.years.push(Math.max(...meta.years)+1);await put("meta",meta);reports()};
+}
+const ago=t=>{const m=Math.max(0,Math.round((Date.now()-t)/6e4));return m<1?"just now":m<60?m+" min ago":m<1440?Math.floor(m/60)+" h "+m%60+" min ago":Math.floor(m/1440)+" d ago"};
+const STALE=3*36e5;   /* inventory older than 3 hours is flagged */
+function storeCard(s){
+  if(!s)return "";
+  const t=stores[s]||{},f=meta.files["aged/"+s],old=f&&Date.now()-f.v>STALE,cls=!f?"no":old?"warn":"";
+  return `<div class="sc ${cls}"><div class="sc-h"><div><div class="sc-n">${esc(t.name||s)}</div><div class="sc-s">Store ${esc(s)}${t.uid?` · UID ${esc(t.uid)}`:""}</div></div><span class="pill ${cls}">${!f?"No inventory yet":old?"Inventory is old":"Inventory up to date"}</span></div>
+<div class="sc-g"><div><small>Area Manager</small><b>${esc(t.am||"–")}</b>${t.email?`<br><span>${esc(t.email)}</span>`:""}</div><div><small>Regional Manager</small><b>${esc(t.rm||"–")}</b></div><div><small>Aged inventory</small><b>${f?f.n+" items":"–"}</b></div><div><small>Last updated</small><b>${f?esc(f.at):"–"}</b>${f?`<br><span>${ago(f.v)}</span>`:""}</div></div>
+${!f?`<div class="sc-m">Waiting for the admin to upload the Aged Inventory report.</div>`:old?`<div class="sc-m">This inventory was updated ${ago(f.v)}. Ask the admin to refresh the Aged report if stock has moved since.</div>`:""}</div>`;
 }
 const options=()=>'<option value="">Select location</option>'+Object.keys(stores).sort().map(i=>`<option value="${i}">${esc(stores[i].name)} (${esc(stores[i].uid)})${meta.files["aged/"+i]?" ✓":""}</option>`).join("");
 function aged(){
-  $("main").innerHTML=`<section><h3>Aged inventory by store</h3><p>Select the store, then choose its file.</p><select id="s">${options()}</select> <input type="file" id="f" accept=".xlsx,.xls,.csv"><div id="cur"></div><p class="muted">${meta.files.idx?`All-stores lookup: ${meta.files.idx.n} items, updated ${esc(meta.files.idx.at)}.`:"All-stores lookup is empty. Upload the all-stores aged report once."}</p></section>`;
-  $("#s").onchange=()=>{const s=$("#s").value;$("#cur").innerHTML=meta.files["aged/"+s]?`<table>${slotRow("aged/"+s,"Current file",false)}</table>`:"";bind(aged)};
+  const sids=Object.keys(meta.files).filter(k=>k.startsWith("aged/")).map(k=>k.slice(5)).sort();
+  const newest=sids.reduce((m,i)=>Math.max(m,meta.files["aged/"+i].v),0),lastF=newest&&meta.files["aged/"+sids.find(i=>meta.files["aged/"+i].v===newest)];
+  $("main").innerHTML=`<section><h3>Aged inventory</h3><p>Upload the Aged Inventory report for <b>all stores</b> every 1 to 2 hours. Counters then pick their store and start counting straight away. A file with only one store also works and updates just that store.</p><div class="row"><input type="file" id="f" accept=".xlsx,.xls,.csv"></div>
+<p class="muted">${lastF?`Last update: ${esc(lastF.at)} (${ago(newest)}), file ${esc(lastF.name)}, ${sids.length} stores.`:"No aged inventory uploaded yet."} ${meta.files.idx?`All-stores lookup: ${meta.files.idx.n} items, updated ${esc(meta.files.idx.at)}.`:"All-stores lookup is empty. Upload the all-stores aged report once."}</p></section>
+<section><h3>Stores with inventory (${sids.length})</h3>${sids.length?`<table><tr><th>Store</th><th>Items</th><th>Last updated</th><th>Age</th><th></th></tr>${sids.map(i=>{const f=meta.files["aged/"+i],o=Date.now()-f.v>STALE;return `<tr><td>${esc(label(i))} (${i})</td><td>${f.n}</td><td>${esc(f.at)}</td><td class="${o?"old":""}">${ago(f.v)}</td><td><button class="stop" data-d="aged/${i}">Delete</button></td></tr>`}).join("")}</table>`:"<p class=\"muted\">Nothing yet.</p>"}</section>`;
+  bind(aged);
   $("#f").onchange=async e=>{
-    const s=$("#s").value,file=e.target.files[0];e.target.value="";
-    if(!s)return say("Select a location first.");
-    say("Reading file…",1);
+    const file=e.target.files[0];e.target.value="";if(!file)return;
+    say("Reading file… large files take a minute.",1);await new Promise(r=>setTimeout(r,50));
     const {h,rows}=table(await book(file),["Location Name","IMEI 1","IMEI 2","ICCID","Status"]),c=n=>h.indexOf(n);
-    const mine=rows.filter(r=>sid(r[c("Location Name")])===s),locs=new Set(rows.map(r=>sid(r[c("Location Name")])).filter(Boolean));
-    if(!mine.length)return alert(`Location mismatch: you selected ${s}, but the file is for ${[...locs].slice(0,5).join(", ")||"no recognised store"}.`);
     const sc=h.findIndex(x=>/vendor.*sku/i.test(x))>=0?h.findIndex(x=>/vendor.*sku/i.test(x)):h.findIndex(x=>/sku/i.test(x));
     const mk=r=>({p:String(r[c("Product Name")]||"").trim(),k:sc>=0?String(r[sc]||"").trim():"",l:String(r[c("Location Name")]||"").trim(),i:[...new Set(["IMEI 1","IMEI 2","ICCID"].flatMap(x=>ids(r[c(x)])))]});
     const avail=r=>String(r[c("Status")]).trim().toUpperCase()==="AVAILABLE";
-    const all=mine.filter(avail).map(mk).filter(x=>x.i.length);
-    const items=all.filter(keepItem),skipped=all.length-items.length;
-    if(!items.length)return alert("No AVAILABLE serialized items for this store.");
-    const v=Date.now();
-    await put(`d/aged/${s}/${v}`,items);
-    await save("aged/"+s,info(v,file,items.length));
-    let lookupMsg="";
-    if(locs.size>1){   /* all-stores file: also build the lookup used to show where any scanned IMEI is located */
-      const sh={};let n=0;
-      for(const r of rows.filter(avail)){const x=mk(r);if(!x.i.length||!keepItem(x))continue;n++;for(const id of x.i)(sh[id.slice(-2)]??={})[id]=[x.p,skuOf(x),x.l]}
-      const e=Object.entries(sh),v2=Date.now();
-      for(let i=0;i<e.length;i+=5){say(`Saving all-store lookup ${Math.round(i/e.length*100)}%`,1);await Promise.all(e.slice(i,i+5).map(([k,d])=>put(`d/idx/${v2}/${k}`,d)))}
-      await save("idx",info(v2,file,n));
-      lookupMsg=` All-stores lookup updated (${n} items, ${locs.size} stores).`;
-    }else lookupMsg=" This file has only one store, so the all-stores lookup was not changed.";
-    say(`Saved ${items.length} items for this store.${lookupMsg}${skipped?` ${skipped} other SIM items were skipped.`:""}`,1);
+    const locs=new Set(rows.map(r=>sid(r[c("Location Name")])).filter(Boolean));
+    if(!locs.size)return alert("No recognised store found in the Location Name column.");
+    const multi=locs.size>1,by={},sh={};let total=0,skipped=0;
+    for(const s of locs)by[s]=[];
+    for(const r of rows){
+      if(!avail(r))continue;const s=sid(r[c("Location Name")]);if(!s)continue;
+      const x=mk(r);if(!x.i.length)continue;
+      if(!keepItem(x)){skipped++;continue}
+      by[s].push(x);total++;
+      if(multi)for(const id of x.i)(sh[id.slice(-2)]??={})[id]=[x.p,skuOf(x),x.l];
+    }
+    if(!multi&&!by[[...locs][0]].length)return alert("No AVAILABLE serialized items for this store.");
+    meta=await get("meta")||meta;
+    const v=Date.now(),inf=info(v,file,0),ent=Object.entries(by);
+    for(let i=0;i<ent.length;i+=6){say(`Saving stores ${Math.round(i/ent.length*100)}%`,1);await Promise.all(ent.slice(i,i+6).map(([s,items])=>put(`d/aged/${s}/${v}`,items)))}
+    let idxInfo=null;
+    if(multi){const e=Object.entries(sh);for(let i=0;i<e.length;i+=6){say(`Saving all-stores lookup ${Math.round(i/e.length*100)}%`,1);await Promise.all(e.slice(i,i+6).map(([k,d])=>put(`d/idx/${v}/${k}`,d)))}idxInfo={...inf,n:total}}
+    /* switch every store to the new version with ONE meta write; keep the previous version so counts in progress are not broken */
+    const trash=[],oldIdx=meta.files.idx;
+    for(const [s,items] of ent){const o=meta.files["aged/"+s];meta.files["aged/"+s]={...inf,n:items.length,p:o?.v};if(o?.p)trash.push(`d/aged/${s}/${o.p}`)}
+    if(idxInfo)meta.files.idx={...idxInfo,p:oldIdx?.v};
+    await put("meta",meta);
+    for(let i=0;i<trash.length;i+=150)await api("delKeys",{keys:trash.slice(i,i+150)});
+    if(idxInfo&&oldIdx?.p)await api("del",{key:`d/idx/${oldIdx.p}/`});
+    say(`Updated ${ent.length} store${ent.length>1?"s":""}, ${total} items.${multi?" All-stores lookup updated.":" Single-store file: the all-stores lookup was not changed."}${skipped?` ${skipped} other SIM items were skipped.`:""}`,1);
     aged();
   };
 }
@@ -159,9 +188,9 @@ async function users(){
 function audit(){
   $("main").innerHTML=`<section><div class="row"><select id="s">${options()}</select><button id="go" class="stop" disabled>Start count</button></div><div id="note"></div></section><div id="work"></div>`;
   $("#s").onchange=async()=>{
-    meta=await get("meta")||meta;const s=$("#s").value,f=meta.files["aged/"+s],t=stores[s]||{};
+    meta=await get("meta")||meta;const s=$("#s").value,f=meta.files["aged/"+s];
     $("#go").disabled=!f;$("#go").className=f?"go":"stop";
-    $("#note").textContent=(f?`Inventory file uploaded ${f.at}.`:"Waiting for admin to upload this store's Aged Inventory report.")+(t.am?` Area Manager: ${t.am} ${t.email||""}`:"");
+    $("#note").innerHTML=storeCard(s);
   };
   $("#go").onclick=()=>count($("#s").value);
 }
@@ -255,8 +284,20 @@ function results(d,mail){
   }
 }
 async function history_(){
-  const keys=(await api("list",{key:"audit/"})).data.sort().reverse();
-  $("main").innerHTML=`<section><h3>Submitted counts</h3>${keys.map(k=>{const [t,s]=k.slice(6).split("-");return `<div class="row"><button data-k="${esc(k)}">Open</button>${esc(label(s))}, ${new Date(+t).toLocaleString()}</div>`}).join("")||"No counts submitted yet."}</section>`;
+  const keys=(await api("list",{key:"audit/"})).data.sort().reverse(),tsOf=k=>+k.slice(6).split("-")[0];
+  $("main").innerHTML=`<section><h3>Submitted counts (${keys.length})</h3>${keys.length?`<div class="row"><button class="q" id="hall">Select all</button><button class="q" id="hold">Select older than</button><select id="hdays"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="60">60 days</option><option value="90">90 days</option></select><button class="stop" id="hdel" disabled>Delete selected</button><span class="muted" id="hn"></span></div>`:""}${keys.map(k=>{const [t,s]=k.slice(6).split("-");return `<div class="row"><input type="checkbox" data-c="${esc(k)}" aria-label="Select"><button data-k="${esc(k)}">Open</button>${esc(label(s))}, ${new Date(+t).toLocaleString()}</div>`}).join("")||"No counts submitted yet."}</section>`;
   $$("[data-k]").forEach(b=>b.onclick=async()=>results({...await get(b.dataset.k),key:b.dataset.k}));
+  if(!keys.length)return;
+  const boxes=[...$$("[data-c]")],sel=()=>boxes.filter(x=>x.checked),upd=()=>{const n=sel().length;$("#hdel").disabled=!n;$("#hdel").textContent=n?`Delete selected (${n})`:"Delete selected";$("#hn").textContent=n?`${n} selected`:""};
+  boxes.forEach(x=>x.onchange=upd);
+  $("#hall").onclick=()=>{const all=sel().length===boxes.length;boxes.forEach(x=>x.checked=!all);upd()};
+  $("#hold").onclick=()=>{const cut=Date.now()-$("#hdays").value*864e5;boxes.forEach(x=>x.checked=tsOf(x.dataset.c)<cut);upd();if(!sel().length)say("No counts older than "+$("#hdays").value+" days.")};
+  $("#hdel").onclick=async e=>{
+    const ks=sel().map(x=>x.dataset.c);
+    if(!ks.length||!confirm(`Delete ${ks.length} submitted count${ks.length>1?"s":""}? This cannot be undone.`))return;
+    e.target.disabled=true;say("Deleting…",1);
+    for(let i=0;i<ks.length;i+=100)await api("delAudit",{keys:ks.slice(i,i+100)});
+    say(`Deleted ${ks.length} count${ks.length>1?"s":""}.`);history_();
+  };
 }
 me?start():login();

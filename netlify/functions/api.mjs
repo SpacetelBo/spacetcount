@@ -101,6 +101,8 @@ ${missing.length?`<p style="margin:14px 0 6px"><b>Missing items${missing.length>
   if(!admin)return out({error:"Admin access required."},403);
   if(b.action==="put"&&k!=="users"&&k!=="admins"&&!k.startsWith("otp/")){await db.setJSON(k,b.data);return out({ok:1})}
   if(b.action==="list")return out({data:(await db.list({prefix:k})).blobs.map(v=>v.key)});
+  if(b.action==="delKeys"){let n=0;for(const key of (Array.isArray(b.keys)?b.keys:[]).slice(0,300))if(String(key).startsWith("d/")){await db.delete(String(key));n++}return out({ok:1,n})}
+  if(b.action==="delAudit"){let n=0;for(const key of (Array.isArray(b.keys)?b.keys:[]).slice(0,200))if(String(key).startsWith("audit/")){await db.delete(String(key));n++}return out({ok:1,n})}
   if(b.action==="del"&&k.startsWith("d/")){for(const v of (await db.list({prefix:k})).blobs)await db.delete(v.key);return out({ok:1})}
   if(b.action==="admins")return out({data:(await admins()).map(({pw,...a})=>a)});
   if(b.action==="delAdmin"){if(b.id===me.i)return out({error:"You cannot remove your own account."},400);await db.setJSON("admins",(await admins()).filter(a=>a.id!==b.id));return out({ok:1})}
