@@ -71,7 +71,11 @@ export default async req=>{
   if(!admin&&!(await users()).some(u=>u.name===me.n))return out({error:"Account removed."},401);
   if(admin&&me.i&&!(await admins()).some(a=>a.id===me.i))return out({error:"Account removed."},401);
   const k=String(b.key||"");
-  if(b.action==="get"&&(k==="meta"||k.startsWith("d/")||(admin&&k.startsWith("audit/"))))return out({data:await db.get(k,{type:"json"})});
+  if(b.action==="get"&&(k==="meta"||k.startsWith("d/")||k.startsWith("audit/"))){
+    const data=await db.get(k,{type:"json"});
+    if(!admin&&data?.rows)data.rows=data.rows.map(({bo,...r})=>r);   // BO Comments are for admins only
+    return out({data});
+  }
   if(b.action==="audit"){const key=`audit/${Date.now()}-${b.data.store}`;await db.setJSON(key,{...b.data,by:me.n});return out({ok:1,key})}
   if(b.action==="email"){
     if(!k.startsWith("audit/"))return out({error:"Count not found."},404);
@@ -98,6 +102,16 @@ ${missing.length?`<p style="margin:14px 0 6px"><b>Missing items${missing.length>
     try{await mail({to:BACKOFFICE(),subject,html,attachments:[{filename:name,content:String(b.file)}]})}
     catch(err){return out({error:err.message},502)}
     return out({ok:1});
+  }
+  if(b.action==="history"){   /* read-only list of submitted counts (who counted, totals) for everyone who is signed in */
+    const keys=(await db.list({prefix:"audit/"})).blobs.map(v=>v.key).sort().reverse(),sum=[];
+    for(let i=0;i<keys.length;i+=25)sum.push(...await Promise.all(keys.slice(i,i+25).map(async key=>{
+      if(i>=300)return {key};
+      const r=await db.get(key,{type:"json"}).catch(()=>null);if(!r)return {key};
+      const rows=r.rows||[],c=s=>rows.filter(x=>x.status===s).length;
+      return {key,by:r.by||"",rev:r.rev||1,scanned:r.scanned,n:{Missing:c("Missing"),Overage:c("Overage"),Matched:c("Matched")}};
+    })));
+    return out({data:sum});
   }
   if(b.action==="comments"){   /* Manager Comments: the counter who submitted the count (or an admin) */
     if(!k.startsWith("audit/"))return out({error:"Count not found."},404);

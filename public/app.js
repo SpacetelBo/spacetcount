@@ -32,8 +32,8 @@ function codeScreen(mode){
 async function start(tab){
   meta=await get("meta")||{years:[2024,2025,2026],files:{}};
   stores=meta.files.tree?await get("d/tree/"+meta.files.tree.v):{};
-  const admin=me.role==="admin",tabs={"Aged inventory":aged,History:history_,Audit:audit,Reports:reports,Users:users};
-  app.innerHTML=`<header><b>SPACECOUNT</b>${me.photo?`<img class="av" src="${esc(me.photo)}">`:""}<span>${esc(me.name)}</span>${admin?Object.keys(tabs).map(t=>`<button class="q" data-t="${t}">${t}</button>`).join(""):""}<button class="q" id="out">Sign out</button></header><main></main>`;
+  const admin=me.role==="admin",tabs=me.role==="admin"?{"Aged inventory":aged,History:history_,Audit:audit,Reports:reports,Users:users}:{Count:audit,History:history_};
+  app.innerHTML=`<header><b>SPACECOUNT</b>${me.photo?`<img class="av" src="${esc(me.photo)}">`:""}<span>${esc(me.name)}</span>${Object.keys(tabs).map(t=>`<button class="q" data-t="${t}">${t}</button>`).join("")}<button class="q" id="out">Sign out</button></header><main></main>`;
   $("#out").onclick=logout;
   $$("[data-t]").forEach(b=>b.onclick=()=>tabs[b.dataset.t]());
   admin?(tab||aged)():audit();
@@ -254,9 +254,9 @@ async function reconcile(store,list,rev=1){
   }
   const data={store,name:label(store),at:new Date().toLocaleString(),ts:Date.now(),scanned:list.length,rev,scans:list,rows};
   const {key}=await api("audit",{data}),d={...data,by:me.name,key};
-  say("Count submitted. Emailing the results to the back office…",1);
+  say(me.role==="admin"?"Count submitted. Emailing the results to the back office…":"Count submitted.",1);
   let mail="sent";
-  try{await sendMail(d);say("Count submitted and emailed to the back office.")}
+  try{await sendMail(d);say(me.role==="admin"?"Count submitted and emailed to the back office.":"Count submitted.")}
   catch(e){mail="failed";say("Count saved, but the email was not sent: "+e.message,1)}
   results(d,mail);
 }
@@ -269,20 +269,21 @@ function recount(d,missing){
 }
 function results(d,mail){
   d.ts??=+String(d.key||"").slice(6).split("-")[0]||Date.now();
-  const admin=me.role==="admin",rows=reportRows(d),n=counts(rows),RC=COLORS;
+  const admin=me.role==="admin",rows=reportRows(d),n=counts(rows),RC=COLORS,own=admin||d.by===me.name,showAct=admin||rows.some(r=>r.act||r.adate||r.rcpt||r.ctn),xd=admin?d:{...d,rows:d.rows.map(({bo,...r})=>r)};
   const ids=r=>r.ids.map(i=>`<div><small>${IDKIND(i)==="imei"?"IMEI":"ICCID"}</small>${esc(i)}</div>`).join("");
   const manual=(r,i)=>r.status==="Matched"?`<td colspan="4" class="muted">–</td>`:`<td><select data-i="${i}" data-f="act">${["","Active","Not Active"].map(o=>`<option${(r.act||"")===o?" selected":""}>${o}</option>`).join("")}</select></td><td><input type="date" data-i="${i}" data-f="adate" value="${esc(r.adate)}"></td><td><input data-i="${i}" data-f="rcpt" value="${esc(r.rcpt)}" placeholder="Receipt ID"></td><td><input data-i="${i}" data-f="ctn" value="${esc(r.ctn)}" placeholder="CTN no."></td>`;
-  const cm=(r,i,f,ph)=>r.status==="Matched"?`<td class="muted">–</td>`:`<td><textarea rows="2" data-i="${i}" data-f="${f}" placeholder="${ph}">${esc(r[f])}</textarea></td>`;
+  const cm=(r,i,f,ph,ro)=>r.status==="Matched"?`<td class="muted">–</td>`:ro?`<td>${esc(r[f])}</td>`:`<td><textarea rows="2" data-i="${i}" data-f="${f}" placeholder="${ph}">${esc(r[f])}</textarea></td>`;
+  const manualRO=r=>r.status==="Matched"?`<td colspan="4" class="muted">–</td>`:`<td>${esc(r.act)}</td><td>${r.adate?esc(new Date(r.adate+"T00:00:00").toLocaleDateString()):""}</td><td>${esc(r.rcpt)}</td><td>${esc(r.ctn)}</td>`;
   const chip=s=>`<b class="chip" style="background:#${RC[s].tint};color:#${RC[s].dark};border-color:#${RC[s].dark}">${s}: ${n[s]}</b>`;
-  const msg=mail==="sent"?"✔ Results emailed to the back office.":mail==="failed"?(admin?"⚠ The email was not sent. Press “Email to back office” to try again.":"⚠ The email was not sent. Please tell the admin, who can resend it from History."):"";
-  $("main").innerHTML=`<div class="wide"><section><h3>${esc(short(d.name))}</h3><p>${esc(d.at)}, counted by ${esc(d.by)}, ${d.scanned} scans${(d.rev||1)>1?` (Recount #${d.rev})`:""}</p><div class="row">${ORDER.map(chip).join("")}<button id="x">Download Excel</button>${admin?`<button class="q" id="mail">Email to back office</button>`:""}${d.key?`<button id="save">${admin?"Save updates":"Save comments"}</button>`:""}${d.scans?`<button class="go" id="again">Scan again / add missing items</button>`:""}</div><p id="ms" class="muted">${msg}</p></section>
-<section><table class="fit${admin?" adm":""}"><colgroup><col style="width:92px"><col style="width:235px"><col style="width:210px"><col style="width:96px"><col style="width:170px"><col><col style="width:200px">${admin?'<col style="width:125px"><col style="width:140px"><col style="width:135px"><col style="width:125px"><col style="width:200px">':""}</colgroup>
-<tr><th>Result</th><th>IMEI / ICCID</th><th>Product Name</th><th>Vendor SKU</th><th>Location</th><th>Findings (Order / Zoho Transfer History)</th><th class="mh">Manager Comments</th>${admin?`<th class="mh">Activation Status</th><th class="mh">Active Date</th><th class="mh">Receipt ID</th><th class="mh">CTN Number</th><th class="mh">BO Comments</th>`:""}</tr>
-<tbody id="tb">${rows.map((r,i)=>`<tr style="background:#${RC[r.status].tint}"><td><span class="rs" style="background:#${RC[r.status].dark}">${esc(r.status)}</span></td><td class="id">${ids(r)}</td><td>${esc(r.product||(r.status==="Overage"?NOT_IN_INV:""))}</td><td>${esc(dash(r.sku))}</td><td>${esc(r.loc?dash(short(r.loc)):"–")}</td><td>${(r.notes||[]).map(x=>esc(cleanNote(x))).join("<br>")}</td>${cm(r,i,"mgr","Manager comment")}${admin?manual(r,i)+cm(r,i,"bo","BO comment"):""}</tr>`).join("")}</tbody></table></section></div>`;
-  $("#x").onclick=async()=>{say("Building Excel…",1);saveFile(await buildWorkbook(d),reportName(d));say("Excel downloaded.")};
+  const msg=mail==="sent"?(admin?"✔ Results emailed to the back office.":""):mail==="failed"?(admin?"⚠ The email was not sent. Press “Email to back office” to try again.":"⚠ The email was not sent. Please tell the admin, who can resend it from History."):"";
+  $("main").innerHTML=`<div class="wide"><section><h3>${esc(short(d.name))}</h3><p>${esc(d.at)}, counted by ${esc(d.by)}, ${d.scanned} scans${(d.rev||1)>1?` (Recount #${d.rev})`:""}</p><div class="row">${ORDER.map(chip).join("")}<button id="x">Download Excel</button>${admin?`<button class="q" id="mail">Email to back office</button>`:""}${d.key&&own?`<button id="save">${admin?"Save updates":"Save comments"}</button>`:""}${d.scans?`<button class="go" id="again">Scan again / add missing items</button>`:""}</div><p id="ms" class="muted">${msg}</p></section>
+<section><table class="fit${showAct?" adm":""}"><colgroup><col style="width:92px"><col style="width:235px"><col style="width:210px"><col style="width:96px"><col style="width:170px"><col><col style="width:200px">${showAct?'<col style="width:125px"><col style="width:140px"><col style="width:135px"><col style="width:125px">':""}${admin?'<col style="width:200px">':""}</colgroup>
+<tr><th>Result</th><th>IMEI / ICCID</th><th>Product Name</th><th>Vendor SKU</th><th>Location</th><th>Findings (Order / Zoho Transfer History)</th><th class="mh">Manager Comments</th>${showAct?`<th class="mh">Activation Status</th><th class="mh">Active Date</th><th class="mh">Receipt ID</th><th class="mh">CTN Number</th>`:""}${admin?`<th class="mh">BO Comments</th>`:""}</tr>
+<tbody id="tb">${rows.map((r,i)=>`<tr style="background:#${RC[r.status].tint}"><td><span class="rs" style="background:#${RC[r.status].dark}">${esc(r.status)}</span></td><td class="id">${ids(r)}</td><td>${esc(r.product||(r.status==="Overage"?NOT_IN_INV:""))}</td><td>${esc(dash(r.sku))}</td><td>${esc(r.loc?dash(short(r.loc)):"–")}</td><td>${(r.notes||[]).map(x=>esc(cleanNote(x))).join("<br>")}</td>${cm(r,i,"mgr","Manager comment",!own)}${admin?manual(r,i):showAct?manualRO(r):""}${admin?cm(r,i,"bo","BO comment"):""}</tr>`).join("")}</tbody></table></section></div>`;
+  $("#x").onclick=async()=>{say("Building Excel…",1);saveFile(await buildWorkbook(xd),reportName(d));say("Excel downloaded.")};
   if(admin)$("#mail").onclick=async e=>{e.target.disabled=true;say("Sending email…",1);try{await sendMail(d);say("Email sent to the back office.");$("#ms").textContent="✔ Results emailed to the back office."}catch(err){say("Email failed: "+err.message,1)}finally{e.target.disabled=false}};
   if(d.scans)$("#again").onclick=()=>recount(d,rows.filter(r=>r.status==="Missing"));
-  if(d.key){
+  if(d.key&&own){
     let t;const saveNow=async()=>{clearTimeout(t);const {key,...rec}=d;if(!key)return say("Cannot save: this count has no record key.");
       try{if(admin)await put(key,rec);else await api("comments",{key,mgr:Object.fromEntries(d.rows.filter(r=>r.mgr).map(r=>[r.ids.join("|"),r.mgr]))});say(admin?"Updates saved.":"Comments saved.")}catch{}};
     const persist=()=>{clearTimeout(t);say("Saving…",1);t=setTimeout(saveNow,600)};
@@ -291,10 +292,11 @@ function results(d,mail){
   }
 }
 async function history_(){
-  const keys=(await api("list",{key:"audit/"})).data.sort().reverse(),tsOf=k=>+k.slice(6).split("-")[0];
-  $("main").innerHTML=`<section><h3>Submitted counts (${keys.length})</h3>${keys.length?`<div class="row"><button class="q" id="hall">Select all</button><button class="q" id="hold">Select older than</button><select id="hdays"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="60">60 days</option><option value="90">90 days</option></select><button class="stop" id="hdel" disabled>Delete selected</button><span class="muted" id="hn"></span></div>`:""}${keys.map(k=>{const [t,s]=k.slice(6).split("-");return `<div class="row"><input type="checkbox" data-c="${esc(k)}" aria-label="Select"><button data-k="${esc(k)}">Open</button>${esc(label(s))}, ${new Date(+t).toLocaleString()}</div>`}).join("")||"No counts submitted yet."}</section>`;
+  const admin=me.role==="admin",list=(await api("history")).data,keys=list.map(x=>x.key),tsOf=k=>+k.slice(6).split("-")[0];
+  const nums=n=>n?` &middot; <span style="color:#b91c1c">Missing ${n.Missing}</span> &middot; <span style="color:#b45309">Overage ${n.Overage}</span> &middot; <span style="color:#15803d">Matched ${n.Matched}</span>`:"";
+  $("main").innerHTML=`<section><h3>Submitted counts (${keys.length})</h3>${admin&&keys.length?`<div class="row"><button class="q" id="hall">Select all</button><button class="q" id="hold">Select older than</button><select id="hdays"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="60">60 days</option><option value="90">90 days</option></select><button class="stop" id="hdel" disabled>Delete selected</button><span class="muted" id="hn"></span></div>`:""}${list.map(x=>{const [t,s]=x.key.slice(6).split("-");return `<div class="row">${admin?`<input type="checkbox" data-c="${esc(x.key)}" aria-label="Select">`:""}<button data-k="${esc(x.key)}">Open</button><b>${esc(label(s))}</b> ${new Date(+t).toLocaleString()}${x.by?` &middot; counted by <b>${esc(x.by)}</b>`:""}${x.rev>1?` &middot; Recount #${x.rev}`:""}${nums(x.n)}</div>`}).join("")||"No counts submitted yet."}</section>`;
   $$("[data-k]").forEach(b=>b.onclick=async()=>results({...await get(b.dataset.k),key:b.dataset.k}));
-  if(!keys.length)return;
+  if(!admin||!keys.length)return;
   const boxes=[...$$("[data-c]")],sel=()=>boxes.filter(x=>x.checked),upd=()=>{const n=sel().length;$("#hdel").disabled=!n;$("#hdel").textContent=n?`Delete selected (${n})`:"Delete selected";$("#hn").textContent=n?`${n} selected`:""};
   boxes.forEach(x=>x.onchange=upd);
   $("#hall").onclick=()=>{const all=sel().length===boxes.length;boxes.forEach(x=>x.checked=!all);upd()};
